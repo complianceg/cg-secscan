@@ -1,0 +1,12 @@
+{
+  "name": "complianceg",
+  "owner": { "name": "complianceg" },
+  "plugins": [
+    {
+      "name": "secscan",
+      "source": "./plugin",
+      "description": "SAST + secrets + supply-chain scan with a fingerprinted baseline, triaged by Claude against your repo's security invariants.",
+      "version": "0.2.3"
+    }
+  ]
+}

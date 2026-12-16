@@ -1,0 +1,36 @@
+# Drop this in at .github/workflows/security.yml and change nothing else.
+#
+# `secscan init` writes .secscan.json, .secscan/invariants.md and .secscan/baseline.json.
+# It does NOT write this file -- this is the only piece you add by hand.
+#
+# No cloud credentials of any kind. Both permissions below are GitHub-scoped:
+# contents:read to check out the code, pull-requests:write to post the one report comment.
+# If you do not want the PR comment, drop that permission and pass comment: false.
+
+name: security
+
+on:
+  push:
+    branches: [main]          # add your integration branch, e.g. [dev, main]
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  secscan:
+    uses: complianceg/secscan/.github/workflows/scan.yml@v0.2.3
+    permissions:
+      contents: read
+      pull-requests: write
+    # Optional inputs, all defaulted -- uncomment only if you need them:
+    # with:
+    #   fail-on: high          # critical|high|medium|low|info|none  (default: .secscan.json ci threshold)
+    #   only: gitleaks,osv-scanner
+    #   semgrep: true
+    #   pip-audit: true
+    #   sighthound: true
+    #   comment: true
+    #   working-directory: .   # scan a subdirectory of a monorepo
