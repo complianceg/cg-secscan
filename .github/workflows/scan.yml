@@ -48,6 +48,16 @@ on:
         description: subdirectory to scan
         type: string
         default: '.'
+    secrets:
+      secscan-token:
+        description: >-
+          Token with read access to complianceg/secscan. REQUIRED while this repo is
+          private: the caller's GITHUB_TOKEN is scoped to the caller's own repository and
+          cannot check out a second private repo, whatever the Actions access setting says
+          (that setting governs calling this workflow, not cloning it). Use a GitHub App
+          installation token or a fine-grained PAT with Contents:read on secscan only.
+          Leave unset if secscan is ever made public.
+        required: false
 
 jobs:
   scan:
@@ -64,6 +74,7 @@ jobs:
           repository: complianceg/secscan
           ref: ${{ inputs.secscan-ref || github.job_workflow_sha }}
           path: .secscan-tool
+          token: ${{ secrets.secscan-token || github.token }}
 
       - uses: actions/setup-node@v4
         with:

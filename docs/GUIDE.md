@@ -85,11 +85,26 @@ git tag v0.2.4 && git push --tags
 
 Consumers do not move until someone bumps their `@v0.2.3` by hand — which is the point.
 
-**Visibility is private, so access is a setting.** Application repos in `complianceg` can
-call this reusable workflow only while it is allowed: *Settings → Actions → General →
-Access*, on this repo, set to allow access from other repositories in the organisation.
-Without it every consumer pipeline fails at the `uses:` line. Repos in a *different*
-organisation cannot call a private reusable workflow at all — they need their own copy.
+**Visibility is private, so access takes two separate things.** They are easy to confuse,
+and each fails differently:
+
+1. *Permission to call the workflow.* **Settings → Actions → General → Access** on this
+   repo, set to allow access from other repositories in the organisation. Without it a
+   consumer pipeline fails at the `uses:` line before any step runs.
+2. *Permission to clone this repo.* The workflow checks secscan out as a second
+   repository, and a caller's `GITHUB_TOKEN` is scoped to the caller's own repo only — the
+   setting above does not extend it. So consumers pass a `secscan-token` secret with
+   `Contents: read` on secscan. Set `SECSCAN_TOKEN` once as an **organisation-level Actions
+   secret** (fine-grained PAT or, better, a GitHub App installation token) and every repo
+   inherits it; `docs/security.yml` already wires it through. Without it the run fails at
+   *checkout secscan* with a repository-not-found error that looks like a typo.
+
+If secscan is ever made public, step 1 and the token both stop being necessary and the
+`secrets:` block in the caller can be deleted; the workflow falls back to `github.token`
+on its own.
+
+Repos in a *different* organisation cannot call a private reusable workflow at all — they
+need their own copy.
 
 ---
 

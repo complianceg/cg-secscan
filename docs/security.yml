@@ -25,6 +25,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
+    secrets:
+      # Required while complianceg/secscan is private: your GITHUB_TOKEN cannot check out
+      # another private repo. Set SECSCAN_TOKEN as an org-level Actions secret once
+      # (fine-grained PAT or GitHub App token, Contents:read on secscan only) and every
+      # repo inherits it. Drop these two lines if secscan is ever made public.
+      secscan-token: ${{ secrets.SECSCAN_TOKEN }}
     # Optional inputs, all defaulted -- uncomment only if you need them:
     # with:
     #   fail-on: high          # critical|high|medium|low|info|none  (default: .secscan.json ci threshold)
