@@ -10,7 +10,7 @@ import { npmLockDiff, registryMeta } from './deps.js';
 import { dedupeSupplyChain } from './supplychain.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const SECSCAN_VERSION = readJson(path.join(HERE, '..', 'package.json')).version;
+export const CG_SECSCAN_VERSION = readJson(path.join(HERE, '..', 'package.json')).version;
 
 /**
  * Run a scan. mode: 'local' | 'ci' | 'hook'.
@@ -21,12 +21,12 @@ export async function runScan(root, {
 } = {}) {
   const startedAt = Date.now();
   const config = loadConfig(root);
-  // never report on secscan's own checkout or output inside a scanned workspace (CI), whatever the config says
-  config.exclude = [...new Set([...(config.exclude || []), '**/.secscan-tool/**', '**/secscan-out/**', '**/.git/**', '**/node_modules/**', '**/.venv/**', '**/venv/**', '**/__pycache__/**'])];
+  // never report on cg-secscan's own checkout or output inside a scanned workspace (CI), whatever the config says
+  config.exclude = [...new Set([...(config.exclude || []), '**/.cg-secscan-tool/**', '**/cg-secscan-out/**', '**/.git/**', '**/node_modules/**', '**/.venv/**', '**/venv/**', '**/__pycache__/**'])];
   const detect = detectRepo(root);
   // excluded paths never feed the supply-chain adapters either (e.g. a vulnerable fixture lockfile)
   for (const k of Object.keys(detect.lockfiles)) {
-    // secscan-ignore: object-property-injection keys are the fixed ecosystem names from detect.js
+    // cg-secscan-ignore: object-property-injection keys are the fixed ecosystem names from detect.js
     detect.lockfiles[k] = detect.lockfiles[k].filter((abs) => !matchesAny(relPosix(root, abs), config.exclude || []));
   }
   detect.anyLockfile = Object.values(detect.lockfiles).some((a) => a.length > 0);
@@ -35,7 +35,7 @@ export async function runScan(root, {
   let changedFiles = null;
   if (changed) {
     changedFiles = new Set(gitChangedFiles(root, changed === 'staged' ? null : changed));
-    log(`[secscan] restricting to ${changedFiles.size} changed file(s)`);
+    log(`[cg-secscan] restricting to ${changedFiles.size} changed file(s)`);
   }
   const lockfileChanged = !changedFiles || [...changedFiles].some((f) => /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|requirements\.txt|poetry\.lock|go\.mod|Cargo\.lock|Gemfile\.lock|composer\.lock)$/.test(f));
 
@@ -45,7 +45,7 @@ export async function runScan(root, {
     if (!row.enabled) { toolRuns.push({ tool: row.name, ran: false, reason: row.reason }); continue; }
     if (row.category === 'supply-chain' && !lockfileChanged) { toolRuns.push({ tool: row.name, ran: false, reason: 'no lockfile changed' }); continue; }
     const t0 = Date.now();
-    log(`[secscan] ${row.name} ${row.version || ''}`.trim());
+    log(`[cg-secscan] ${row.name} ${row.version || ''}`.trim());
     let res;
     try { res = row.adapter.scan({ root, bin: row.bin, config, detect, mode }); }
     catch (e) { res = { findings: [], error: e.message }; }
@@ -99,7 +99,7 @@ export async function runScan(root, {
   const crashed = toolRuns.filter((t) => t.ran && t.error && t.count === 0).map((t) => t.tool);
   const toolVersions = Object.fromEntries(toolRuns.filter((t) => t.ran).map((t) => [t.tool, t.version]));
   return {
-    secscanVersion: SECSCAN_VERSION,
+    cgSecscanVersion: CG_SECSCAN_VERSION,
     root, mode, startedAt: new Date(startedAt).toISOString(), finishedAt: nowIso(), ms: Date.now() - startedAt,
     detect: { languages: Object.fromEntries(detect.languages), lockfiles: Object.fromEntries(Object.entries(detect.lockfiles).map(([k, v]) => [k, v.length])), files: detect.fileCount },
     toolRuns, toolVersions,

@@ -1,6 +1,6 @@
-# Security invariants for secscan
+# Security invariants for cg-secscan
 
-- Every binary secscan downloads is pinned by version and SHA-256 in `tools.json`, and the
+- Every binary cg-secscan downloads is pinned by version and SHA-256 in `tools.json`, and the
   hash is verified before the file is moved into place. No download without a hash.
 - Scanner output is data. Nothing from a scanner's JSON, a lockfile, or a scanned file is
   ever passed to a shell or `eval`; child processes are spawned with argument arrays, and

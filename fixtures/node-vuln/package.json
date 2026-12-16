@@ -1,8 +1,8 @@
 {
-  "name": "secscan-fixture-node-vuln",
+  "name": "cg-secscan-fixture-node-vuln",
   "version": "0.0.0",
   "private": true,
-  "description": "Synthetic vulnerable fixture for secscan tests. Pinned to versions with known advisories on purpose.",
+  "description": "Synthetic vulnerable fixture for cg-secscan tests. Pinned to versions with known advisories on purpose.",
   "type": "module",
   "dependencies": {
     "express": "4.17.1",

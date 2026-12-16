@@ -2,7 +2,7 @@
 
 const LEVEL = { critical: 'error', high: 'error', medium: 'warning', low: 'note', info: 'note' };
 
-export function toSarif(findings, { toolVersions = {}, secscanVersion = '0.0.0' } = {}) {
+export function toSarif(findings, { toolVersions = {}, cgSecscanVersion = '0.0.0' } = {}) {
   const byTool = new Map();
   for (const f of findings) {
     if (!byTool.has(f.tool)) byTool.set(f.tool, []);
@@ -24,12 +24,12 @@ export function toSarif(findings, { toolVersions = {}, secscanVersion = '0.0.0' 
         ruleId: f.ruleId,
         level: LEVEL[f.severity] || 'warning',
         message: { text: f.message },
-        partialFingerprints: { 'secscan/v1': f.fingerprint },
+        partialFingerprints: { 'cg-secscan/v1': f.fingerprint },
         properties: {
-          'secscan/severity': f.severity,
-          'secscan/category': f.category,
-          'secscan/status': f.status,
-          ...(f.suppressedBy ? { 'secscan/suppressedBy': f.suppressedBy } : {}),
+          'cg-secscan/severity': f.severity,
+          'cg-secscan/category': f.category,
+          'cg-secscan/status': f.status,
+          ...(f.suppressedBy ? { 'cg-secscan/suppressedBy': f.suppressedBy } : {}),
           ...(f.cwe ? { cwe: f.cwe } : {}),
           ...f.extra,
         },
@@ -52,12 +52,12 @@ export function toSarif(findings, { toolVersions = {}, secscanVersion = '0.0.0' 
         driver: {
           name: tool,
           ...(toolVersions[tool] ? { version: String(toolVersions[tool]) } : {}),
-          informationUri: 'https://github.com/complianceg/secscan',
+          informationUri: 'https://github.com/complianceg/cg-secscan',
           rules: [...rules.values()],
         },
       },
-      automationDetails: { id: `secscan/${tool}` },
-      properties: { 'secscan/version': secscanVersion },
+      automationDetails: { id: `cg-secscan/${tool}` },
+      properties: { 'cg-secscan/version': cgSecscanVersion },
       results,
     });
   }

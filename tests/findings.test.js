@@ -39,14 +39,14 @@ test('secrets fingerprint uses the secret hash, not the line', () => {
 });
 
 test('inline suppression on the same line and the line above, with optional rule id', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'secscan-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-secscan-'));
   fs.writeFileSync(path.join(dir, 'a.js'), [
     'const x = 1;',
-    'fetch(url); // secscan-ignore: ssrf allow-listed upstream',
-    '// secscan-ignore: sighthound/xss reviewed',
+    'fetch(url); // cg-secscan-ignore: ssrf allow-listed upstream',
+    '// cg-secscan-ignore: sighthound/xss reviewed',
     'el.innerHTML = y;',
-    'exec(cmd); // secscan-ignore: xss (wrong rule)',
-    'plain(); // secscan-ignore',
+    'exec(cmd); // cg-secscan-ignore: xss (wrong rule)',
+    'plain(); // cg-secscan-ignore',
   ].join('\n'));
   const cache = new Map();
   const ssrf = inlineSuppression(dir, { file: 'a.js', line: 2, ruleId: 'sighthound/ssrf', tool: 'sighthound' }, cache);

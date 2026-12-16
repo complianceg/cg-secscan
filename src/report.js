@@ -4,7 +4,7 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
   const L = [];
   const crashedNote = r.crashed?.length ? `; ${r.crashed.join(', ')} crashed` : '';
   const verdict = r.ok ? `✅ pass${crashedNote ? ' (with a crashed tool, see errors)' : ''}` : `❌ fail (${r.blocking.length} blocking, threshold ${r.threshold}${crashedNote})`;
-  L.push(`## secscan ${r.secscanVersion} · ${r.mode} · ${verdict}`);
+  L.push(`## cg-secscan ${r.cgSecscanVersion} · ${r.mode} · ${verdict}`);
   L.push('');
   const ran = r.toolRuns.filter((t) => t.ran);
   const skipped = r.toolRuns.filter((t) => !t.ran);
@@ -18,7 +18,7 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
   L.push(`| findings | ${r.counts.new || 0} | ${r.counts.baseline || 0} | ${r.counts.suppressed || 0} |`);
   const sev = Object.entries(r.counts.bySeverity).sort((a, b) => sevRank(b[0]) - sevRank(a[0])).map(([s, n]) => `${SEV_ICON[s] || ''} ${n} ${s}`).join(' · ');
   if (sev) L.push(`\nNew by severity: ${sev}`);
-  if (!r.baseline.exists) L.push('\n_No baseline yet. Run `secscan baseline update` after review to accept the current state._');
+  if (!r.baseline.exists) L.push('\n_No baseline yet. Run `cg-secscan baseline update` after review to accept the current state._');
   else L.push(`\nBaseline: ${r.baseline.size} accepted finding(s), updated ${r.baseline.updatedAt}${r.baseline.commit ? ` at ${r.baseline.commit.slice(0, 8)}` : ''}.`);
   L.push('');
 
@@ -52,7 +52,7 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
     L.push('');
     for (const x of r.resolved.slice(0, 20)) L.push(`- ${x.tool} ${x.ruleId} ${x.file || ''}${x.line ? `:${x.line}` : ''}`);
     if (r.resolved.length > 20) L.push(`- …and ${r.resolved.length - 20} more`);
-    L.push('\n_Run `secscan baseline update` to drop them from the baseline._\n');
+    L.push('\n_Run `cg-secscan baseline update` to drop them from the baseline._\n');
   }
 
   const supp = r.findings.filter((f) => f.status === 'suppressed');
@@ -78,7 +78,7 @@ function sevRank(s) { return { critical: 4, high: 3, medium: 2, low: 1, info: 0 
 /** Compact text for terminals and hook output. */
 export function toText(r) {
   const lines = [];
-  lines.push(`secscan ${r.mode}: ${r.ok ? 'PASS' : 'FAIL'} · ${r.counts.new || 0} new, ${r.counts.baseline || 0} baseline, ${r.counts.suppressed || 0} suppressed · ${(r.ms / 1000).toFixed(1)}s`);
+  lines.push(`cg-secscan ${r.mode}: ${r.ok ? 'PASS' : 'FAIL'} · ${r.counts.new || 0} new, ${r.counts.baseline || 0} baseline, ${r.counts.suppressed || 0} suppressed · ${(r.ms / 1000).toFixed(1)}s`);
   for (const t of r.toolRuns) lines.push(`  ${t.ran ? '✓' : '·'} ${t.tool.padEnd(12)} ${t.ran ? `${t.count} finding(s) in ${t.ms}ms${t.error ? ` ⚠ ${t.error}` : ''}` : t.reason}`);
   if (r.newFindings.length) {
     lines.push('');

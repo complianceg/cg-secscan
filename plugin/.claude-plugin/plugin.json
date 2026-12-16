@@ -1,9 +1,9 @@
 {
-  "name": "secscan",
+  "name": "cg-secscan",
   "version": "0.2.3",
   "description": "SAST + secrets + supply-chain scan with a fingerprinted baseline, triaged by Claude against your repo's security invariants.",
   "author": { "name": "complianceg" },
-  "repository": "https://github.com/complianceg/secscan",
+  "repository": "https://github.com/complianceg/cg-secscan",
   "license": "MIT",
   "keywords": ["security", "sast", "secrets", "supply-chain", "sarif"]
 }

@@ -40,9 +40,9 @@ export function finalize(f) {
   return f;
 }
 
-const INLINE_RE = /secscan-ignore(?::\s*([\w./:-]+))?(?:\s+(.*))?/;
+const INLINE_RE = /cg-secscan-ignore(?::\s*([\w./:-]+))?(?:\s+(.*))?/;
 
-/** Inline suppression: a `secscan-ignore[: rule-id] [reason]` comment on the finding line or the line above. */
+/** Inline suppression: a `cg-secscan-ignore[: rule-id] [reason]` comment on the finding line or the line above. */
 export function inlineSuppression(root, f, cache) {
   if (!f.file || !f.line) return null;
   const abs = path.join(root, f.file);
@@ -59,7 +59,7 @@ export function inlineSuppression(root, f, cache) {
     if (!m) continue;
     const rule = m[1];
     if (!rule || rule === f.ruleId || rule === f.tool || f.ruleId.endsWith('/' + rule)) {
-      return { kind: 'inline', reason: (m[2] || '').trim() || 'inline secscan-ignore', line: idx + 1 };
+      return { kind: 'inline', reason: (m[2] || '').trim() || 'inline cg-secscan-ignore', line: idx + 1 };
     }
   }
   return null;
@@ -73,7 +73,7 @@ export function configSuppression(f, rules = [], today = new Date()) {
     if (s.rule && !(s.rule === f.ruleId || f.ruleId.endsWith('/' + s.rule))) continue;
     if (s.path && !(f.file && matchesAny(f.file, [s.path]))) continue;
     if (!s.tool && !s.rule && !s.path) continue; // an empty rule would suppress everything
-    return { kind: 'config', reason: s.reason || 'suppressed by .secscan.json', expires: s.expires || null };
+    return { kind: 'config', reason: s.reason || 'suppressed by .cg-secscan.json', expires: s.expires || null };
   }
   return null;
 }

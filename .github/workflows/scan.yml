@@ -2,22 +2,22 @@
 #
 #   jobs:
 #     security:
-#       uses: complianceg/secscan/.github/workflows/scan.yml@v0.2.3
+#       uses: complianceg/cg-secscan/.github/workflows/scan.yml@v0.2.3
 #       permissions:
 #         contents: read
 #         pull-requests: write     # for the PR comment; drop it and set comment: false otherwise
 #
-# The caller's repo is checked out; secscan itself is checked out at the same ref as this file.
-# Thresholds, adapters and suppressions come from the caller's .secscan.json; the committed
-# .secscan/baseline.json decides what counts as new.
+# The caller's repo is checked out; cg-secscan itself is checked out at the same ref as this file.
+# Thresholds, adapters and suppressions come from the caller's .cg-secscan.json; the committed
+# .cg-secscan/baseline.json decides what counts as new.
 
-name: secscan
+name: cg-secscan
 
 on:
   workflow_call:
     inputs:
-      secscan-ref:
-        description: secscan git ref to run (defaults to the ref this workflow was called at)
+      cg-secscan-ref:
+        description: cg-secscan git ref to run (defaults to the ref this workflow was called at)
         type: string
         default: ''
       fail-on:
@@ -49,14 +49,14 @@ on:
         type: string
         default: '.'
     secrets:
-      secscan-token:
+      cg-secscan-token:
         description: >-
-          Token with read access to complianceg/secscan. REQUIRED while this repo is
+          Token with read access to complianceg/cg-secscan. REQUIRED while this repo is
           private: the caller's GITHUB_TOKEN is scoped to the caller's own repository and
           cannot check out a second private repo, whatever the Actions access setting says
           (that setting governs calling this workflow, not cloning it). Use a GitHub App
-          installation token or a fine-grained PAT with Contents:read on secscan only.
-          Leave unset if secscan is ever made public.
+          installation token or a fine-grained PAT with Contents:read on cg-secscan only.
+          Leave unset if cg-secscan is ever made public.
         required: false
 
 jobs:
@@ -68,13 +68,13 @@ jobs:
         with:
           fetch-depth: 0        # full history for gitleaks and for --changed diffs
 
-      - name: checkout secscan
+      - name: checkout cg-secscan
         uses: actions/checkout@v4
         with:
-          repository: complianceg/secscan
-          ref: ${{ inputs.secscan-ref || github.job_workflow_sha }}
-          path: .secscan-tool
-          token: ${{ secrets.secscan-token || github.token }}
+          repository: complianceg/cg-secscan
+          ref: ${{ inputs.cg-secscan-ref || github.job_workflow_sha }}
+          path: .cg-secscan-tool
+          token: ${{ secrets.cg-secscan-token || github.token }}
 
       - uses: actions/setup-node@v4
         with:
@@ -83,13 +83,13 @@ jobs:
       - name: semgrep
         if: inputs.semgrep
         run: |
-          pip install --quiet "$(node -p "require('./.secscan-tool/tools.json').semgrep.pip")"
+          pip install --quiet "$(node -p "require('./.cg-secscan-tool/tools.json').semgrep.pip")"
           semgrep --version
 
       - name: pip-audit
         if: inputs.pip-audit
         run: |
-          pip install --quiet "$(node -p "require('./.secscan-tool/tools.json')['pip-audit'].pip")"
+          pip install --quiet "$(node -p "require('./.cg-secscan-tool/tools.json')['pip-audit'].pip")"
           pip-audit --version
 
       - name: cache sighthound
@@ -98,44 +98,44 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/sighthound
-          key: sighthound-${{ hashFiles('.secscan-tool/tools.json') }}-${{ runner.os }}
+          key: sighthound-${{ hashFiles('.cg-secscan-tool/tools.json') }}-${{ runner.os }}
 
       - name: build sighthound
         if: inputs.sighthound && steps.sh-cache.outputs.cache-hit != 'true'
         run: |
-          TAG="$(node -p "require('./.secscan-tool/tools.json').sighthound.version")"
+          TAG="$(node -p "require('./.cg-secscan-tool/tools.json').sighthound.version")"
           cargo install --locked --git https://github.com/Corgea/Sighthound --tag "$TAG" sighthound \
             || cargo install --git https://github.com/Corgea/Sighthound --tag "$TAG" sighthound
 
       - name: pinned binaries
-        run: node .secscan-tool/bin/secscan.js tools install && node .secscan-tool/bin/secscan.js tools status
+        run: node .cg-secscan-tool/bin/cg-secscan.js tools install && node .cg-secscan-tool/bin/cg-secscan.js tools status
 
       - name: scan
         id: scan
         working-directory: ${{ inputs.working-directory }}
         run: |
           set +e
-          mkdir -p "$GITHUB_WORKSPACE/secscan-out"
-          ARGS=(scan --ci --quiet --out "$GITHUB_WORKSPACE/secscan-out")
+          mkdir -p "$GITHUB_WORKSPACE/cg-secscan-out"
+          ARGS=(scan --ci --quiet --out "$GITHUB_WORKSPACE/cg-secscan-out")
           [ -n "${{ inputs.fail-on }}" ] && ARGS+=(--fail-on "${{ inputs.fail-on }}")
           [ -n "${{ inputs.only }}" ] && ARGS+=(--only "${{ inputs.only }}")
-          node "$GITHUB_WORKSPACE/.secscan-tool/bin/secscan.js" "${ARGS[@]}" > "$GITHUB_WORKSPACE/secscan-out/stdout.md"
+          node "$GITHUB_WORKSPACE/.cg-secscan-tool/bin/cg-secscan.js" "${ARGS[@]}" > "$GITHUB_WORKSPACE/cg-secscan-out/stdout.md"
           echo "status=$?" >> "$GITHUB_OUTPUT"
-          cat "$GITHUB_WORKSPACE/secscan-out/report.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_WORKSPACE/cg-secscan-out/report.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: secscan-report
-          path: secscan-out/
+          name: cg-secscan-report
+          path: cg-secscan-out/
 
       - name: PR comment
         if: inputs.comment && github.event_name == 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          MARK="<!-- secscan-report -->"
-          BODY="$(printf '%s\n' "$MARK" && cat secscan-out/report.md)"
+          MARK="<!-- cg-secscan-report -->"
+          BODY="$(printf '%s\n' "$MARK" && cat cg-secscan-out/report.md)"
           PR=${{ github.event.pull_request.number }}
           EXISTING=$(gh api "repos/${{ github.repository }}/issues/$PR/comments" --paginate --jq ".[] | select(.body | startswith(\"$MARK\")) | .id" | head -1)
           if [ -n "$EXISTING" ]; then
@@ -147,6 +147,6 @@ jobs:
       - name: verdict
         run: |
           if [ "${{ steps.scan.outputs.status }}" != "0" ]; then
-            echo "::error::secscan found new findings at or above the threshold. See the job summary."
+            echo "::error::cg-secscan found new findings at or above the threshold. See the job summary."
             exit 1
           fi

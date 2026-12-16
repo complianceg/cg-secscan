@@ -1,4 +1,4 @@
-// Synthetic vulnerable Express app used by secscan's own tests. Every finding here is intentional.
+// Synthetic vulnerable Express app used by cg-secscan's own tests. Every finding here is intentional.
 // Do not copy any of this into a real service.
 import { exec } from 'node:child_process';
 import fs from 'node:fs';

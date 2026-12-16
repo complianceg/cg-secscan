@@ -5,7 +5,7 @@ import { gitRoot, writeJson, exists, readJson } from '../src/util.js';
 import { CONFIG_FILE, STATE_DIR, INVARIANTS_FILE, BASELINE_FILE, DEFAULTS, loadConfig } from '../src/config.js';
 import { detectRepo, summarizeDetection } from '../src/detect.js';
 import { selectAdapters } from '../src/adapters/index.js';
-import { runScan, SECSCAN_VERSION } from '../src/scan.js';
+import { runScan, CG_SECSCAN_VERSION } from '../src/scan.js';
 import { toMarkdown, toText } from '../src/report.js';
 import { toSarif } from '../src/sarif.js';
 import { loadBaseline, saveBaseline, buildBaseline } from '../src/baseline.js';
@@ -13,17 +13,17 @@ import { installTool, toolStatus, toolsDir, MANIFEST } from '../src/tools.js';
 import { installHook, uninstallHook } from '../src/hook.js';
 import { npmLockDiff } from '../src/deps.js';
 
-const HELP = `secscan ${SECSCAN_VERSION} — SAST + secrets + supply chain, one report, fingerprinted baseline.
+const HELP = `cg-secscan ${CG_SECSCAN_VERSION} — SAST + secrets + supply chain, one report, fingerprinted baseline.
 
 Usage:
-  secscan scan [path] [options]      run a scan (default command)
-  secscan init [path] [--hook]       write ${CONFIG_FILE}, ${INVARIANTS_FILE}, scan, write baseline
-  secscan baseline update [path]     accept current findings as the baseline
-  secscan baseline show [path]       print baseline summary
-  secscan deps [path] [--since ref]  lockfile diff (added/changed/removed, install scripts, odd hosts)
-  secscan tools [status|install [name…]]
-  secscan hook [install|uninstall] [path]
-  secscan detect [path]              what the repo looks like and which adapters would run
+  cg-secscan scan [path] [options]      run a scan (default command)
+  cg-secscan init [path] [--hook]       write ${CONFIG_FILE}, ${INVARIANTS_FILE}, scan, write baseline
+  cg-secscan baseline update [path]     accept current findings as the baseline
+  cg-secscan baseline show [path]       print baseline summary
+  cg-secscan deps [path] [--since ref]  lockfile diff (added/changed/removed, install scripts, odd hosts)
+  cg-secscan tools [status|install [name…]]
+  cg-secscan hook [install|uninstall] [path]
+  cg-secscan detect [path]              what the repo looks like and which adapters would run
 
 Scan options:
   --ci                 CI mode: thresholds from failOn.ci (default high), gitleaks history, registry metadata
@@ -38,7 +38,7 @@ Scan options:
   --update-baseline    after the scan, write the baseline (same as baseline update)
 
 Environment:
-  SECSCAN_TOOLS_DIR    where downloaded binaries live (default ~/.secscan/bin)
+  CG_SECSCAN_TOOLS_DIR    where downloaded binaries live (default ~/.cg-secscan/bin)
 `;
 
 function parseArgs(argv) {
@@ -69,7 +69,7 @@ async function main() {
   const log = quiet ? () => {} : (m) => console.error(m);
 
   if (args.flags.help || cmd === 'help' || cmd === '--help') { console.log(HELP); return 0; }
-  if (args.flags.version || cmd === 'version') { console.log(SECSCAN_VERSION); return 0; }
+  if (args.flags.version || cmd === 'version') { console.log(CG_SECSCAN_VERSION); return 0; }
 
   switch (cmd) {
     case 'scan': return cmdScan(args, log);
@@ -100,14 +100,14 @@ async function cmdScan(args, log) {
   if (args.flags['update-baseline']) {
     const prev = loadBaseline(root);
     saveBaseline(root, buildBaseline(root, r.findings, r.toolVersions, prev));
-    log(`[secscan] baseline written: ${path.join(root, BASELINE_FILE)}`);
+    log(`[cg-secscan] baseline written: ${path.join(root, BASELINE_FILE)}`);
   }
   return r.ok ? 0 : 1;
 }
 
 function emit(r, format) {
   if (format === 'json') console.log(JSON.stringify(stripConfig(r), null, 2));
-  else if (format === 'sarif') console.log(JSON.stringify(toSarif(r.findings, { toolVersions: r.toolVersions, secscanVersion: r.secscanVersion }), null, 2));
+  else if (format === 'sarif') console.log(JSON.stringify(toSarif(r.findings, { toolVersions: r.toolVersions, cgSecscanVersion: r.cgSecscanVersion }), null, 2));
   else if (format === 'md') console.log(toMarkdown(r));
   else console.log(toText(r));
 }
@@ -118,36 +118,36 @@ function writeOutputs(r, dir, log) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'report.md'), toMarkdown(r) + '\n');
   writeJson(path.join(dir, 'report.json'), stripConfig(r));
-  writeJson(path.join(dir, 'results.sarif'), toSarif(r.findings, { toolVersions: r.toolVersions, secscanVersion: r.secscanVersion }));
-  log(`[secscan] wrote report.md, report.json, results.sarif to ${dir}`);
+  writeJson(path.join(dir, 'results.sarif'), toSarif(r.findings, { toolVersions: r.toolVersions, cgSecscanVersion: r.cgSecscanVersion }));
+  log(`[cg-secscan] wrote report.md, report.json, results.sarif to ${dir}`);
 }
 
 async function cmdInit(args, log) {
   const root = resolveRoot(args._[0]);
   const detect = detectRepo(root);
-  log(`[secscan] ${root}\n[secscan] ${summarizeDetection(detect)}`);
+  log(`[cg-secscan] ${root}\n[cg-secscan] ${summarizeDetection(detect)}`);
   const cfgPath = path.join(root, CONFIG_FILE);
   if (!exists(cfgPath)) {
     const cfg = { version: 1, adapters: { ...DEFAULTS.adapters }, exclude: DEFAULTS.exclude, failOn: DEFAULTS.failOn, suppress: [], semgrep: { configs: suggestedSemgrep(detect) } };
     writeJson(cfgPath, cfg);
-    log(`[secscan] wrote ${CONFIG_FILE}`);
-  } else log(`[secscan] ${CONFIG_FILE} exists, kept`);
+    log(`[cg-secscan] wrote ${CONFIG_FILE}`);
+  } else log(`[cg-secscan] ${CONFIG_FILE} exists, kept`);
   const invPath = path.join(root, INVARIANTS_FILE);
   if (!exists(invPath)) {
     fs.mkdirSync(path.dirname(invPath), { recursive: true });
     fs.writeFileSync(invPath, INVARIANTS_TEMPLATE);
-    log(`[secscan] wrote ${INVARIANTS_FILE} (edit it: these are the rules Claude checks the diff against)`);
+    log(`[cg-secscan] wrote ${INVARIANTS_FILE} (edit it: these are the rules Claude checks the diff against)`);
   }
   for (const row of selectAdapters(loadConfig(root), detect)) {
-    log(`[secscan] ${row.enabled ? 'will run ' : 'skipping '} ${row.name.padEnd(12)} ${row.enabled ? row.version || '' : row.reason}`);
+    log(`[cg-secscan] ${row.enabled ? 'will run ' : 'skipping '} ${row.name.padEnd(12)} ${row.enabled ? row.version || '' : row.reason}`);
   }
   const r = await runScan(root, { mode: 'local', useBaseline: false, log });
   console.log(toText(r));
   saveBaseline(root, buildBaseline(root, r.findings, r.toolVersions, null));
-  log(`[secscan] baseline written with ${r.findings.filter((f) => f.status !== 'suppressed').length} finding(s): ${BASELINE_FILE}`);
-  log('[secscan] review them with: secscan scan --no-baseline --format md');
-  if (args.flags.hook) { const h = installHook(root); log(`[secscan] hook ${h.action}: ${h.file}`); }
-  log(`[secscan] commit ${CONFIG_FILE} and ${STATE_DIR}/ to share the baseline with CI.`);
+  log(`[cg-secscan] baseline written with ${r.findings.filter((f) => f.status !== 'suppressed').length} finding(s): ${BASELINE_FILE}`);
+  log('[cg-secscan] review them with: cg-secscan scan --no-baseline --format md');
+  if (args.flags.hook) { const h = installHook(root); log(`[cg-secscan] hook ${h.action}: ${h.file}`); }
+  log(`[cg-secscan] commit ${CONFIG_FILE} and ${STATE_DIR}/ to share the baseline with CI.`);
   return 0;
 }
 
@@ -239,7 +239,7 @@ function cmdDetect(args) {
 
 const INVARIANTS_TEMPLATE = `# Security invariants
 
-Plain-language rules that must hold in this repo. The secscan triager checks each diff
+Plain-language rules that must hold in this repo. The cg-secscan triager checks each diff
 against them. Scanners cannot see these; only a reader of the code can.
 
 <!-- Replace the examples with the rules for this codebase. Keep each one testable by reading code. -->
@@ -251,4 +251,4 @@ against them. Scanners cannot see these; only a reader of the code can.
 - Secrets are read from the environment or a secrets manager, never from source or config files.
 `;
 
-main().then((code) => process.exit(code)).catch((e) => { console.error(`secscan: ${e.stack || e.message}`); process.exit(2); });
+main().then((code) => process.exit(code)).catch((e) => { console.error(`cg-secscan: ${e.stack || e.message}`); process.exit(2); });

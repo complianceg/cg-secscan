@@ -24,10 +24,10 @@ jobs:
       - name: syntax
         shell: bash
         run: |
-          for f in bin/secscan.js src/*.js src/adapters/*.js; do node --check "$f"; done
+          for f in bin/cg-secscan.js src/*.js src/adapters/*.js; do node --check "$f"; done
       - name: install pinned scanners (osv-scanner, gitleaks)
         shell: bash
-        run: node bin/secscan.js tools install
+        run: node bin/cg-secscan.js tools install
       - name: unit + e2e tests (sighthound/semgrep absent here; those adapters are covered by samples)
         shell: bash
         run: node --test tests/*.test.js
@@ -57,10 +57,10 @@ jobs:
           cargo install --locked --git https://github.com/Corgea/Sighthound --tag "$(node -p "require('./tools.json').sighthound.version")" sighthound \
             || cargo install --git https://github.com/Corgea/Sighthound --tag "$(node -p "require('./tools.json').sighthound.version")" sighthound
       - name: pinned binaries
-        run: node bin/secscan.js tools install && node bin/secscan.js tools status
+        run: node bin/cg-secscan.js tools install && node bin/cg-secscan.js tools status
       - name: scan fixture, expect the known findings
         run: |
-          node bin/secscan.js scan fixtures/node-vuln --no-baseline --format json --quiet > out.json || true
+          node bin/cg-secscan.js scan fixtures/node-vuln --no-baseline --format json --quiet > out.json || true
           node -e "
             const j = require('./out.json');
             const need = ['sighthound/command-injection', 'gitleaks/github-pat'];
@@ -69,7 +69,7 @@ jobs:
             if (!j.findings.some(f => f.extra && f.extra.package === 'minimist')) { console.error('minimist advisory missing'); process.exit(1); }
             console.log('fixture ok:', j.findings.length, 'findings from', Object.keys(j.toolVersions).join(', '));
           "
-          node bin/secscan.js scan fixtures/python-vuln --no-baseline --format json --quiet > py.json || true
+          node bin/cg-secscan.js scan fixtures/python-vuln --no-baseline --format json --quiet > py.json || true
           node -e "
             const j = require('./py.json');
             if (!j.toolRuns.some(t => t.tool === 'pip-audit' && t.ran && t.count > 0)) { console.error('pip-audit did not run or found nothing'); process.exit(1); }
@@ -79,7 +79,7 @@ jobs:
             console.log('python fixture ok:', j.findings.length, 'findings from', Object.keys(j.toolVersions).join(', '));
           "
       - name: report artifact
-        run: node bin/secscan.js scan fixtures/node-vuln --no-baseline --out out --quiet || true
+        run: node bin/cg-secscan.js scan fixtures/node-vuln --no-baseline --out out --quiet || true
       - uses: actions/upload-artifact@v4
         with:
           name: fixture-report

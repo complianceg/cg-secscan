@@ -1,15 +1,15 @@
-# secscan Claude Code plugin
+# cg-secscan Claude Code plugin
 
-Adds the `/secscan` skill and the `secscan-triager` agent.
+Adds the `/cg-secscan` skill and the `cg-secscan-triager` agent.
 
 ```
-claude plugin marketplace add complianceg/secscan
-claude plugin install secscan@complianceg
+claude plugin marketplace add complianceg/cg-secscan
+claude plugin install cg-secscan@complianceg
 ```
 
-The skill runs the CLI from `SECSCAN_HOME` when that variable points at a checkout of this
-repo, otherwise via `npx --yes github:complianceg/secscan`. Set `SECSCAN_TOOLS_DIR` to choose
-where pinned scanner binaries are cached (default `~/.secscan/bin`).
+The skill runs the CLI from `CG_SECSCAN_HOME` when that variable points at a checkout of this
+repo, otherwise via `npx --yes github:complianceg/cg-secscan`. Set `CG_SECSCAN_TOOLS_DIR` to choose
+where pinned scanner binaries are cached (default `~/.cg-secscan/bin`).
 
-Without the plugin system, copy `skills/secscan` into `~/.claude/skills/` and
-`agents/secscan-triager.md` into `~/.claude/agents/`.
+Without the plugin system, copy `skills/cg-secscan` into `~/.claude/skills/` and
+`agents/cg-secscan-triager.md` into `~/.claude/agents/`.

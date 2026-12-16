@@ -1,4 +1,4 @@
-# secscan — what it is, and how to put it on a new application
+# cg-secscan — what it is, and how to put it on a new application
 
 One security scan for any repository. It runs whichever scanners apply to the stack it
 finds, merges their output into a single finding list, hides what you have already
@@ -23,7 +23,7 @@ Node 20 or later. No runtime dependencies. MIT.
 | Judgment | Claude Code plugin | confirms or dismisses each finding by reading code; checks your invariants |
 
 Scanner binaries are pinned by version **and SHA-256** in `tools.json` and verified before
-install. They land in `~/.secscan/bin`, or wherever `SECSCAN_TOOLS_DIR` points.
+install. They land in `~/.cg-secscan/bin`, or wherever `CG_SECSCAN_TOOLS_DIR` points.
 
 It runs in four places, and the threshold is different in each:
 
@@ -32,7 +32,7 @@ It runs in four places, and the threshold is different in each:
 | Pre-commit hook | staged files; fast scanners only, ~2 s | a new secret |
 | Local CLI | whole tree, every installed tool | nothing, unless you pass `--fail-on` |
 | CI workflow | whole tree, all tools, git history, registry metadata | new high/critical vs the committed baseline |
-| Claude Code `/secscan` | all of the above, plus triage | your judgment |
+| Claude Code `/cg-secscan` | all of the above, plus triage | your judgment |
 
 ---
 
@@ -41,14 +41,14 @@ It runs in four places, and the threshold is different in each:
 ```
 bin/ src/          the tool: CLI and the six scanner adapters
 .github/workflows/ the reusable CI workflow other repos call
-plugin/            the Claude Code plugin (/secscan and its triage agent)
+plugin/            the Claude Code plugin (/cg-secscan and its triage agent)
 tests/             24 tests
 docs/security.yml  the one CI file you add by hand; drop it in .github/workflows/
 docs/GUIDE.md      this file
 ```
 
 This repository *is* the tool — `package.json` and `.github/workflows/` sit at the root
-because `npx github:complianceg/secscan` and `uses: complianceg/secscan/...` both resolve
+because `npx github:complianceg/cg-secscan` and `uses: complianceg/cg-secscan/...` both resolve
 from there.
 
 This is a complete, self-contained copy owned and hosted by `complianceg`; it points at no
@@ -59,7 +59,7 @@ Two things in the box to be aware of:
 
 - **`fixtures/`** is deliberately vulnerable: a synthetic app with a randomly
   generated secret and dependencies pinned to versions with known advisories. It exists so
-  the tests have something to find. The shipped `.secscan.json` accounts for it. If you ever
+  the tests have something to find. The shipped `.cg-secscan.json` accounts for it. If you ever
   move those fixtures, expect your own scan to light up.
 - **`LICENSE`** reads `Copyright (c) 2026 complianceg`, set deliberately at hand-over. It is
   the one line in the package that is a legal statement rather than a configuration value,
@@ -69,7 +69,7 @@ Two things in the box to be aware of:
 
 ## 3. How this repo is hosted (already done)
 
-This repository is `complianceg/secscan`, hosted **private**. The hand-over rebrand has
+This repository is `complianceg/cg-secscan`, hosted **private**. The hand-over rebrand has
 already been applied: the org name is filled in everywhere and the licence line is set. The
 `rebrand.sh` script is not in this repo, because it has nothing left to do here.
 
@@ -91,15 +91,15 @@ and each fails differently:
 1. *Permission to call the workflow.* **Settings → Actions → General → Access** on this
    repo, set to allow access from other repositories in the organisation. Without it a
    consumer pipeline fails at the `uses:` line before any step runs.
-2. *Permission to clone this repo.* The workflow checks secscan out as a second
+2. *Permission to clone this repo.* The workflow checks cg-secscan out as a second
    repository, and a caller's `GITHUB_TOKEN` is scoped to the caller's own repo only — the
-   setting above does not extend it. So consumers pass a `secscan-token` secret with
-   `Contents: read` on secscan. Set `SECSCAN_TOKEN` once as an **organisation-level Actions
+   setting above does not extend it. So consumers pass a `cg-secscan-token` secret with
+   `Contents: read` on cg-secscan. Set `CG_SECSCAN_TOKEN` once as an **organisation-level Actions
    secret** (fine-grained PAT or, better, a GitHub App installation token) and every repo
    inherits it; `docs/security.yml` already wires it through. Without it the run fails at
-   *checkout secscan* with a repository-not-found error that looks like a typo.
+   *checkout cg-secscan* with a repository-not-found error that looks like a typo.
 
-If secscan is ever made public, step 1 and the token both stop being necessary and the
+If cg-secscan is ever made public, step 1 and the token both stop being necessary and the
 `secrets:` block in the caller can be deleted; the workflow falls back to `github.token`
 on its own.
 
@@ -113,15 +113,15 @@ need their own copy.
 From the root of the application:
 
 ```bash
-npx --yes github:complianceg/secscan init --hook
+npx --yes github:complianceg/cg-secscan init --hook
 ```
 
 `init` detects the stack and writes three files, all of which you commit:
 
-- **`.secscan.json`** — which adapters to run, what to exclude, the per-mode thresholds,
+- **`.cg-secscan.json`** — which adapters to run, what to exclude, the per-mode thresholds,
   suppressions, and the Semgrep rulesets matching the languages it found.
-- **`.secscan/baseline.json`** — a fingerprint of every finding that exists right now.
-- **`.secscan/invariants.md`** — a stub with example rules, for you to replace.
+- **`.cg-secscan/baseline.json`** — a fingerprint of every finding that exists right now.
+- **`.cg-secscan/invariants.md`** — a stub with example rules, for you to replace.
 
 `--hook` also installs the pre-commit hook, which blocks a commit that adds a secret and
 otherwise stays out of the way.
@@ -129,7 +129,7 @@ otherwise stays out of the way.
 Then read what the baseline accepted:
 
 ```bash
-npx --yes github:complianceg/secscan scan --no-baseline
+npx --yes github:complianceg/cg-secscan scan --no-baseline
 ```
 
 **Do this once, properly.** The baseline is not a verdict that the existing findings are
@@ -169,7 +169,7 @@ Supply-chain findings key on advisory, package, version and lockfile. Secrets ke
 of the value, never the value itself.
 
 ```bash
-secscan baseline update     # accept the current state, after reviewing it
+cg-secscan baseline update     # accept the current state, after reviewing it
 ```
 
 Commit the baseline with the change that justifies it, and say why in the commit message.
@@ -186,10 +186,10 @@ prune entries that no longer correspond to anything.
 Inline, on the flagged line or the line above — best, because it sits where the reader is:
 
 ```js
-const r = await fetch(url); // secscan-ignore: ssrf url passed assertEgressAllowed() above
+const r = await fetch(url); // cg-secscan-ignore: ssrf url passed assertEgressAllowed() above
 ```
 
-In `.secscan.json`, for a pattern or a whole path:
+In `.cg-secscan.json`, for a pattern or a whole path:
 
 ```json
 { "suppress": [{
@@ -213,7 +213,7 @@ Two rules of hygiene, both learned the hard way:
 
 ## 8. The invariants file — the part only you can write
 
-`.secscan/invariants.md` holds the rules a scanner cannot check because they are about
+`.cg-secscan/invariants.md` holds the rules a scanner cannot check because they are about
 *your* design, not about a code pattern. The Claude plugin reads them and checks each diff
 against them. Good ones are specific enough that a reader can verify them by opening a file;
 bad ones are aspirations.
@@ -233,7 +233,7 @@ in your codebase, which is exactly why the next section matters.
 
 ## 9. What not to copy between applications
 
-**Do not copy another repository's `.secscan.json` or `.secscan/invariants.md`.** This is the
+**Do not copy another repository's `.cg-secscan.json` or `.cg-secscan/invariants.md`.** This is the
 single most likely way to end up with a gate that looks green and means nothing.
 
 - Its **suppressions** name paths and rules in *that* codebase. Carried across, they silence
@@ -304,14 +304,14 @@ Collected from running this gate on an active codebase for three months.
 ## 12. Commands
 
 ```
-secscan scan [path] [--ci|--hook] [--changed[=ref]] [--only a,b] [--fail-on sev]
+cg-secscan scan [path] [--ci|--hook] [--changed[=ref]] [--only a,b] [--fail-on sev]
              [--no-baseline] [--format text|md|json|sarif] [--out dir]
-secscan init [path] [--hook]
-secscan baseline update|show
-secscan deps [--since ref]
-secscan tools status|install [name...]
-secscan hook install|uninstall
-secscan detect [path]
+cg-secscan init [path] [--hook]
+cg-secscan baseline update|show
+cg-secscan deps [--since ref]
+cg-secscan tools status|install [name...]
+cg-secscan hook install|uninstall
+cg-secscan detect [path]
 ```
 
 Adapters, for `--only`: `sighthound` `semgrep` `npm-audit` `osv-scanner` `pip-audit`
@@ -319,21 +319,21 @@ Adapters, for `--only`: `sighthound` `semgrep` `npm-audit` `osv-scanner` `pip-au
 
 Locally, Sighthound needs a Rust build and Semgrep needs working pip; both are optional
 locally and always on in CI, so a developer machine without them still gets secrets,
-supply chain and the lockfile diff. `secscan tools status` says what is installed.
+supply chain and the lockfile diff. `cg-secscan tools status` says what is installed.
 
 ---
 
 ## 13. The Claude Code plugin
 
 ```
-claude plugin marketplace add complianceg/secscan
-claude plugin install secscan@complianceg
+claude plugin marketplace add complianceg/cg-secscan
+claude plugin install cg-secscan@complianceg
 ```
 
-Then `/secscan` in any repository. It runs the scan, reads the code at each new finding,
-checks the diff against `.secscan/invariants.md`, and reports confirmed issues with fixes,
+Then `/cg-secscan` in any repository. It runs the scan, reads the code at each new finding,
+checks the diff against `.cg-secscan/invariants.md`, and reports confirmed issues with fixes,
 invariant violations, flagged dependency changes, and the findings it dismissed with its
-reasons. Set `SECSCAN_HOME` to a local checkout to run from source instead of `npx`.
+reasons. Set `CG_SECSCAN_HOME` to a local checkout to run from source instead of `npx`.
 
 This is the layer that changes the economics. A scan produces findings; most of them are
 noise, and sorting them is the expensive part. Reading each one against the surrounding

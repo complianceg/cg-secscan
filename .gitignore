@@ -1,4 +1,4 @@
 node_modules/
-.secscan/out/
+.cg-secscan/out/
 *.log
 fixtures/**/node_modules/

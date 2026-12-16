@@ -1,6 +1,6 @@
 # Drop this in at .github/workflows/security.yml and change nothing else.
 #
-# `secscan init` writes .secscan.json, .secscan/invariants.md and .secscan/baseline.json.
+# `cg-secscan init` writes .cg-secscan.json, .cg-secscan/invariants.md and .cg-secscan/baseline.json.
 # It does NOT write this file -- this is the only piece you add by hand.
 #
 # No cloud credentials of any kind. Both permissions below are GitHub-scoped:
@@ -20,20 +20,20 @@ on:
   workflow_dispatch:
 
 jobs:
-  secscan:
-    uses: complianceg/secscan/.github/workflows/scan.yml@v0.2.3
+  cg-secscan:
+    uses: complianceg/cg-secscan/.github/workflows/scan.yml@v0.2.3
     permissions:
       contents: read
       pull-requests: write
     secrets:
-      # Required while complianceg/secscan is private: your GITHUB_TOKEN cannot check out
-      # another private repo. Set SECSCAN_TOKEN as an org-level Actions secret once
-      # (fine-grained PAT or GitHub App token, Contents:read on secscan only) and every
-      # repo inherits it. Drop these two lines if secscan is ever made public.
-      secscan-token: ${{ secrets.SECSCAN_TOKEN }}
+      # Required while complianceg/cg-secscan is private: your GITHUB_TOKEN cannot check out
+      # another private repo. Set CG_SECSCAN_TOKEN as an org-level Actions secret once
+      # (fine-grained PAT or GitHub App token, Contents:read on cg-secscan only) and every
+      # repo inherits it. Drop these two lines if cg-secscan is ever made public.
+      cg-secscan-token: ${{ secrets.CG_SECSCAN_TOKEN }}
     # Optional inputs, all defaulted -- uncomment only if you need them:
     # with:
-    #   fail-on: high          # critical|high|medium|low|info|none  (default: .secscan.json ci threshold)
+    #   fail-on: high          # critical|high|medium|low|info|none  (default: .cg-secscan.json ci threshold)
     #   only: gitleaks,osv-scanner
     #   semgrep: true
     #   pip-audit: true

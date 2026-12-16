@@ -7,9 +7,9 @@ import { which, run, sha256File, readJson, exists, IS_WIN } from './util.js';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const MANIFEST = readJson(path.join(HERE, '..', 'tools.json'));
 
-/** Where downloaded binaries live. SECSCAN_TOOLS_DIR wins; else ~/.secscan/bin. */
+/** Where downloaded binaries live. CG_SECSCAN_TOOLS_DIR wins; else ~/.cg-secscan/bin. */
 export function toolsDir() {
-  return process.env.SECSCAN_TOOLS_DIR || path.join(os.homedir(), '.secscan', 'bin');
+  return process.env.CG_SECSCAN_TOOLS_DIR || path.join(os.homedir(), '.cg-secscan', 'bin');
 }
 
 function platformKey() {
@@ -27,7 +27,7 @@ export function resolveTool(name) {
   if (onPath) return { path: onPath, source: onPath.startsWith(dir) ? 'tools-dir' : 'PATH' };
   const m = MANIFEST[name];
   if (!m) return { path: null, reason: `unknown tool ${name}` };
-  if (m.assets) return { path: null, reason: `not installed; run: secscan tools install ${name}` };
+  if (m.assets) return { path: null, reason: `not installed; run: cg-secscan tools install ${name}` };
   if (m.source?.cargo) return { path: null, reason: `not installed; build with: ${m.source.cargo} (needs Rust) or put ${name} on PATH` };
   if (m.pip) return { path: null, reason: `not installed; pip install ${m.pip} (Linux/macOS/WSL) or put ${name} on PATH` };
   return { path: null, reason: 'not installed' };
@@ -50,7 +50,7 @@ export async function installTool(name, { log = console.error } = {}) {
     return target;
   }
 
-  log(`[secscan] downloading ${name} ${m.version} for ${key}`);
+  log(`[cg-secscan] downloading ${name} ${m.version} for ${key}`);
   const tmp = path.join(dir, `.${name}.download`);
   const res = await fetch(asset.url, { redirect: 'follow' });
   if (!res.ok) throw new Error(`download failed ${res.status} ${asset.url}`);
@@ -80,7 +80,7 @@ export async function installTool(name, { log = console.error } = {}) {
   }
   if (!IS_WIN) fs.chmodSync(target, 0o755);
   fs.writeFileSync(stamp, m.version + '\n');
-  log(`[secscan] installed ${target}`);
+  log(`[cg-secscan] installed ${target}`);
   return target;
 }
 

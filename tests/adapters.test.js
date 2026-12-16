@@ -98,11 +98,11 @@ test('supply-chain dedupe merges npm-audit and osv rows for the same advisory', 
 
 test('sarif output has one run per tool, fingerprints and locations', () => {
   const findings = [...sighthound.parse(sample('sighthound.json'), ROOT), ...gitleaks.parse(sample('gitleaks.json'), ROOT)].map(finalize);
-  const sarif = toSarif(findings, { toolVersions: { sighthound: '1.0' }, secscanVersion: '0.1.0' });
+  const sarif = toSarif(findings, { toolVersions: { sighthound: '1.0' }, cgSecscanVersion: '0.1.0' });
   assert.equal(sarif.version, '2.1.0');
   assert.deepEqual(sarif.runs.map((r) => r.tool.driver.name).sort(), ['gitleaks', 'sighthound']);
   const res = sarif.runs.find((r) => r.tool.driver.name === 'sighthound').results[0];
-  assert.ok(res.partialFingerprints['secscan/v1']);
+  assert.ok(res.partialFingerprints['cg-secscan/v1']);
   assert.equal(res.locations[0].physicalLocation.artifactLocation.uri, 'app.js');
   assert.ok(res.locations[0].physicalLocation.region.startLine > 0);
   const secret = sarif.runs.find((r) => r.tool.driver.name === 'gitleaks').results[0];

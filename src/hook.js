@@ -3,8 +3,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { run, exists, IS_WIN } from './util.js';
 
-const MARK = '# secscan pre-commit hook';
-const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'secscan.js');
+const MARK = '# cg-secscan pre-commit hook';
+const BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'cg-secscan.js');
 
 function hooksDir(root) {
   const r = run('git', ['config', '--get', 'core.hooksPath'], { cwd: root });
@@ -23,22 +23,22 @@ export function installHook(root) {
   if (exists(file)) {
     const cur = fs.readFileSync(file, 'utf8');
     if (cur.includes(MARK)) return { file, action: 'already installed' };
-    const backup = file + '.pre-secscan';
+    const backup = file + '.pre-cg-secscan';
     fs.copyFileSync(file, backup);
-    chain = `\n# previous hook, kept by secscan\nif [ -x "${toPosix(backup)}" ]; then "${toPosix(backup)}" "$@" || exit $?; fi\n`;
+    chain = `\n# previous hook, kept by cg-secscan\nif [ -x "${toPosix(backup)}" ]; then "${toPosix(backup)}" "$@" || exit $?; fi\n`;
   }
   const bin = toPosix(BIN);
   const script = `#!/bin/sh
 ${MARK}
 # Fast mode on staged files: Sighthound + gitleaks + lockfile diff. Blocks only on a new secret
-# (or on failOn.hook from .secscan.json). Bypass once with: git commit --no-verify
+# (or on failOn.hook from .cg-secscan.json). Bypass once with: git commit --no-verify
 ${chain}
 if command -v node >/dev/null 2>&1; then
   node "${bin}" scan --hook || exit $?
-elif command -v secscan >/dev/null 2>&1; then
-  secscan scan --hook || exit $?
+elif command -v cg-secscan >/dev/null 2>&1; then
+  cg-secscan scan --hook || exit $?
 else
-  echo "secscan: node not found, skipping pre-commit scan" >&2
+  echo "cg-secscan: node not found, skipping pre-commit scan" >&2
 fi
 `;
   fs.writeFileSync(file, script, { mode: 0o755 });
@@ -49,7 +49,7 @@ fi
 export function uninstallHook(root) {
   const file = path.join(hooksDir(root), 'pre-commit');
   if (!exists(file) || !fs.readFileSync(file, 'utf8').includes(MARK)) return { file, action: 'not installed' };
-  const backup = file + '.pre-secscan';
+  const backup = file + '.pre-cg-secscan';
   if (exists(backup)) { fs.copyFileSync(backup, file); fs.rmSync(backup); return { file, action: 'restored previous hook' }; }
   fs.rmSync(file);
   return { file, action: 'removed' };

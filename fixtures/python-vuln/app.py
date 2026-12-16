@@ -1,4 +1,4 @@
-"""Synthetic vulnerable Flask app used by secscan's own tests. Every finding is intentional."""
+"""Synthetic vulnerable Flask app used by cg-secscan's own tests. Every finding is intentional."""
 import os
 import sqlite3
 import subprocess

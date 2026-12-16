@@ -1,29 +1,29 @@
 ---
-name: secscan
-description: Run a full security scan of the current repo (SAST via Sighthound and Semgrep, secrets via gitleaks, supply chain via npm audit and osv-scanner), triage every new finding by reading the code, check the diff against the repo's security invariants, and report confirmed issues with fixes. Use when asked to scan for vulnerabilities, run SAST, check dependencies, review security before shipping, or when a commit hook or CI job reported secscan findings. Optional argument: a path (default: repo root) or "--changed" to limit SAST findings to files changed since the default branch.
+name: cg-secscan
+description: Run a full security scan of the current repo (SAST via Sighthound and Semgrep, secrets via gitleaks, supply chain via npm audit and osv-scanner), triage every new finding by reading the code, check the diff against the repo's security invariants, and report confirmed issues with fixes. Use when asked to scan for vulnerabilities, run SAST, check dependencies, review security before shipping, or when a commit hook or CI job reported cg-secscan findings. Optional argument: a path (default: repo root) or "--changed" to limit SAST findings to files changed since the default branch.
 ---
 
-# secscan
+# cg-secscan
 
-secscan is a repo-agnostic CLI that runs whichever scanners apply, merges everything into
+cg-secscan is a repo-agnostic CLI that runs whichever scanners apply, merges everything into
 one fingerprinted finding list, hides what the committed baseline already accepted, and
 fails on new findings above a threshold. You add the two things no scanner can do: read
 the code around each new finding to confirm or dismiss it, and check the diff against
-the plain-language invariants in `.secscan/invariants.md`.
+the plain-language invariants in `.cg-secscan/invariants.md`.
 
 ## Run it
 
 ```bash
-# where the CLI lives; SECSCAN_HOME is set by the plugin install, otherwise use npx
-SECSCAN="${SECSCAN_HOME:+node $SECSCAN_HOME/bin/secscan.js}"; SECSCAN="${SECSCAN:-npx --yes github:complianceg/secscan}"
+# where the CLI lives; CG_SECSCAN_HOME is set by the plugin install, otherwise use npx
+CG_SECSCAN="${CG_SECSCAN_HOME:+node $CG_SECSCAN_HOME/bin/cg-secscan.js}"; CG_SECSCAN="${CG_SECSCAN:-npx --yes github:complianceg/cg-secscan}"
 
-$SECSCAN tools status                       # what is installed; `tools install` fetches pinned osv-scanner + gitleaks
-$SECSCAN scan --format json --out "$CLAUDE_SCRATCHPAD/secscan" > "$CLAUDE_SCRATCHPAD/secscan/scan.json"
-$SECSCAN scan --changed=origin/main         # SAST/secrets only for files changed on this branch
-$SECSCAN deps                               # lockfile diff since the baseline commit
+$CG_SECSCAN tools status                       # what is installed; `tools install` fetches pinned osv-scanner + gitleaks
+$CG_SECSCAN scan --format json --out "$CLAUDE_SCRATCHPAD/cg-secscan" > "$CLAUDE_SCRATCHPAD/cg-secscan/scan.json"
+$CG_SECSCAN scan --changed=origin/main         # SAST/secrets only for files changed on this branch
+$CG_SECSCAN deps                               # lockfile diff since the baseline commit
 ```
 
-If the repo has no `.secscan.json`, run `$SECSCAN init` first (it detects the stack,
+If the repo has no `.cg-secscan.json`, run `$CG_SECSCAN init` first (it detects the stack,
 writes config, an invariants stub, and a baseline from the current state). Tell the user
 the baseline accepted N existing findings and that they should review them once.
 
@@ -49,7 +49,7 @@ Open each `newFindings[]` entry's file at its line and decide **confirmed** or
 
 ## Check the invariants
 
-Read `.secscan/invariants.md`. For each rule, look at the diff (or the files the user
+Read `.cg-secscan/invariants.md`. For each rule, look at the diff (or the files the user
 named) for a violation. Report violations as findings with the invariant quoted. This is
 the part that catches tenant-scoping bugs and missing signature checks that no scanner sees.
 
@@ -63,26 +63,26 @@ the part that catches tenant-scoping bugs and missing signature checks that no s
 4. **Dependency changes** since baseline that carry a flag (install script, unusual
    registry host, git URL, published under 7 days ago).
 5. **Dismissed** findings as a short list with the reason each, so the user can spot-check.
-6. Whether to run `secscan baseline update` (only after the user has seen the confirmed list).
+6. Whether to run `cg-secscan baseline update` (only after the user has seen the confirmed list).
 
 Do not paste raw scanner output. Do not include secret values, redacted or not.
 
 ## Fixing
 
 If the user asks you to fix: apply the change, re-run the scan on the changed files, and
-show that the finding is gone. Add an inline `// secscan-ignore: <rule> <reason>` only
+show that the finding is gone. Add an inline `// cg-secscan-ignore: <rule> <reason>` only
 for a confirmed false positive, with a reason a reviewer can verify.
 
 ## Suppressions
 
-- Inline: `secscan-ignore[: <rule-id>] <reason>` in a comment on the line or the line above.
-- Config: `suppress: [{ rule, path, reason, expires }]` in `.secscan.json`. Prefer an
+- Inline: `cg-secscan-ignore[: <rule-id>] <reason>` in a comment on the line or the line above.
+- Config: `suppress: [{ rule, path, reason, expires }]` in `.cg-secscan.json`. Prefer an
   `expires` date for accepted risk so it comes back for review.
 
 ## Modes and thresholds
 
 - Local: reports, never fails, unless `--fail-on` is given.
-- Commit hook (`secscan hook install`): staged files, Sighthound + gitleaks + lockfile
+- Commit hook (`cg-secscan hook install`): staged files, Sighthound + gitleaks + lockfile
   diff, about two seconds, blocks only on a new secret.
 - CI (`--ci`): full history for gitleaks, registry metadata for new packages, fails on
   new high/critical against the committed baseline. Semgrep runs here on Linux.

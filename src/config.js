@@ -1,8 +1,8 @@
 import path from 'node:path';
 import { readJson, exists } from './util.js';
 
-export const CONFIG_FILE = '.secscan.json';
-export const STATE_DIR = '.secscan';
+export const CONFIG_FILE = '.cg-secscan.json';
+export const STATE_DIR = '.cg-secscan';
 export const BASELINE_FILE = path.join(STATE_DIR, 'baseline.json');
 export const INVARIANTS_FILE = path.join(STATE_DIR, 'invariants.md');
 

@@ -23,7 +23,7 @@ export function version(bin) {
  * mode.hook: staged changes only. history=true: full git history. Otherwise: working tree.
  */
 export function scan({ root, bin, config, mode, detect }) {
-  const report = path.join(os.tmpdir(), `secscan-gitleaks-${process.pid}.json`);
+  const report = path.join(os.tmpdir(), `cg-secscan-gitleaks-${process.pid}.json`);
   const common = ['--report-format', 'json', '--report-path', report, '--exit-code', '0', '--no-banner', '--no-color'];
   let args;
   const wantHistory = mode === 'ci' ? config.gitleaks?.history?.ci : config.gitleaks?.history?.local;
