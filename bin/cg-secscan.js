@@ -13,6 +13,8 @@ import { loadBaseline, saveBaseline, buildBaseline, setEntries, standing } from 
 import { installTool, toolStatus, toolsDir, MANIFEST } from '../src/tools.js';
 import { installHook, uninstallHook } from '../src/hook.js';
 import { npmLockDiff } from '../src/deps.js';
+import { dojoSettings, uploadReport } from '../src/defectdojo.js';
+import { releaseCheck } from '../src/release.js';
 
 const HELP = `cg-secscan ${CG_SECSCAN_VERSION} — SAST + secrets + supply chain, one report, fingerprinted baseline.
 
@@ -23,6 +25,8 @@ Usage:
   cg-secscan baseline show [path]       print baseline summary
   cg-secscan baseline list [filters]    list known findings with id, owner and due date
   cg-secscan baseline set [filters] [changes]   give findings an owner, a due date or another status
+  cg-secscan upload [path] --report <dir>          send a full scan to DefectDojo (--product <name>)
+  cg-secscan release-check [path] --report <dir>   exit 1 if secrets, new or overdue findings should stop a release
   cg-secscan deps [path] [--since ref]  lockfile diff (added/changed/removed, install scripts, odd hosts)
   cg-secscan tools [status|install [name…]]
   cg-secscan hook [install|uninstall] [path]
@@ -56,12 +60,14 @@ Baseline changes:
   --status open|accepted|false-positive|rotated   anything but open needs --reason and --approved-by
 
 Environment:
+  DEFECTDOJO_URL, DEFECTDOJO_TOKEN   for upload; not needed for a dashboard started with scripts/dashboard.mjs
+  CG_SECSCAN_DEBUG        set to 1 to see where an error came from
   CG_SECSCAN_TOOLS_DIR    where downloaded binaries live (default ~/.cg-secscan/bin)
 `;
 
 const FILTER_FLAGS = ['id', 'tool', 'rule', 'path', 'severity', 'with-status'];
 const CHANGE_FLAGS = ['status', 'owner', 'due', 'reason', 'approved-by'];
-const VALUE_FLAGS = ['only', 'skip', 'scope', 'base', 'fail-on', 'format', 'out', 'since', 'time-limit', ...FILTER_FLAGS, ...CHANGE_FLAGS];
+const VALUE_FLAGS = ['only', 'skip', 'scope', 'base', 'fail-on', 'format', 'out', 'since', 'time-limit', 'report', 'product', ...FILTER_FLAGS, ...CHANGE_FLAGS];
 
 function parseArgs(argv) {
   const args = { _: [], flags: {} };
@@ -97,6 +103,8 @@ async function main() {
     case 'scan': return cmdScan(args, log);
     case 'init': return cmdInit(args, log);
     case 'baseline': return cmdBaseline(args, log);
+    case 'upload': return cmdUpload(args);
+    case 'release-check': return cmdRelease(args);
     case 'deps': return cmdDeps(args);
     case 'tools': return cmdTools(args, log);
     case 'hook': return cmdHook(args);
@@ -227,6 +235,38 @@ async function cmdBaseline(args, log) {
   return 0;
 }
 
+function readReport(args) {
+  const at = args.flags.report;
+  if (!at || at === true) throw new Error('say which scan: --report <folder written by scan --out>');
+  const file = fs.statSync(at).isDirectory() ? path.join(at, 'report.json') : at;
+  return readJson(file);
+}
+
+async function cmdUpload(args) {
+  const root = resolveRoot(args._[0]);
+  const report = readReport(args);
+  const product = args.flags.product || path.basename(root);
+  const settings = dojoSettings();
+  const rows = await uploadReport(report, loadBaseline(root), { root, product, settings, dueDays: loadConfig(root).dueDays, log: console.log });
+  const open = rows.reduce((n, r) => n + r.open, 0);
+  console.log(`${product}: ${open} open in DefectDojo, same as the scan. ${settings.url}/product/${rows[0]?.product}/finding/open`);
+  for (const x of report.incomplete || []) console.log(`  INCOMPLETE  ${x.tool}: its findings there may be out of date`);
+  return 0;
+}
+
+function cmdRelease(args) {
+  const root = resolveRoot(args._[0]);
+  const r = releaseCheck(readReport(args), loadBaseline(root), { root, config: loadConfig(root) });
+  console.log(r.ok ? 'RELEASE OK: nothing overdue, no open secrets, nothing new' : 'DO NOT RELEASE');
+  for (const { why, items } of r.reasons) {
+    console.log(`  - ${why}`);
+    for (const f of items.slice(0, 10)) console.log(`      ${f.severity.padEnd(8)} ${f.fingerprint.slice(0, 12)}  ${f.ruleId}  ${f.file || ''}${f.line ? `:${f.line}` : ''}${f.due ? `  due ${f.due}, ${f.owner || 'no owner'}` : ''}`);
+    if (items.length > 10) console.log(`      …and ${items.length - 10} more`);
+  }
+  for (const n of r.notes) console.log(`  note: ${n}`);
+  return r.ok ? 0 : 1;
+}
+
 function pickEntries(b, flags, dueDays) {
   for (const k of FILTER_FLAGS) if (flags[k] === true) throw new Error(`--${k} needs a value`);
   const ids = flags.id?.split(',').map((s) => s.trim()).filter(Boolean);
@@ -319,4 +359,5 @@ against them. Scanners cannot see these; only a reader of the code can.
 - Secrets are read from the environment or a secrets manager, never from source or config files.
 `;
 
-main().then((code) => process.exit(code)).catch((e) => { console.error(`cg-secscan: ${e.stack || e.message}`); process.exit(2); });
+// Outside Windows a pipe is written in the background: exiting at once would cut a long report short.
+main().then((code) => process.stdout.write('', () => process.exit(code))).catch((e) => { console.error(`cg-secscan: ${process.env.CG_SECSCAN_DEBUG ? e.stack : e.message}`); process.exit(2); });

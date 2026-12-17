@@ -1,7 +1,12 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { run, relPosix } from '../util.js';
 import { resolveTool } from '../tools.js';
 
 const SAST_LANGS = ['javascript', 'typescript', 'python', 'java', 'go', 'ruby', 'php', 'csharp', 'html'];
+
+// Rules of our own, for gaps in the public packs. Used whatever packs a repo has configured.
+const OWN_RULES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'rules');
 
 export const name = 'semgrep';
 export const category = 'sast';
@@ -40,7 +45,7 @@ export async function scan({ root, bin, config, detect, exec }) {
   const args = ['scan', '--json', '--metrics=off', '--quiet', '--disable-version-check',
     // the defaults give up on a rule after 5 s and drop a file after 3 such rules, without saying so
     '--timeout=30', '--timeout-threshold=0'];
-  for (const c of configs) args.push('--config', c);
+  for (const c of [...configs, OWN_RULES]) args.push('--config', c);
   // `--exclude=x`, never two arguments: on Windows semgrep expands a bare `.git/**` into the files it
   // matches and scans them all, so excluded files were scanned and others reported twice.
   for (const g of config.exclude || []) args.push(`--exclude=${g.replace(/^\*\*\//, '')}`);
@@ -89,7 +94,8 @@ export function parse(json, root) {
     return {
       tool: name,
       category,
-      ruleId: `semgrep/${r.check_id}`,
+      // semgrep puts the folder in front of a local rule's id, and that differs per machine
+      ruleId: `semgrep/${r.check_id.replace(/^.*\.(?=cg-secscan-)/, '')}`,
       severity: sev(r.extra),
       message: r.extra?.message || r.check_id,
       file: relPosix(root, r.path),

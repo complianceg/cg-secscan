@@ -119,6 +119,35 @@ cg-secscan baseline set --id 3f9a1c20 --status false-positive --reason "input is
 - A branch can edit the baseline or the config, so its report says when it does. Put `.cg-secscan.json`
   and `.cg-secscan/` in CODEOWNERS so those changes need a security review.
 
+## Dashboard and release check
+
+[DefectDojo](https://github.com/DefectDojo/django-DefectDojo) shows the findings of every repo in one
+place. To try it on your own machine, with Docker running:
+
+```bash
+node scripts/dashboard.mjs up                                # http://localhost:8080, this machine only
+cg-secscan scan --ci --out out                               # a full scan
+cg-secscan upload --product my-app --report out
+cg-secscan release-check --report out                        # exit 1 if the release should wait
+```
+
+The admin password is in `~/.cg-secscan/dashboard.env`. `down` stops it and keeps the data. This setup
+is for a trial: a shared one needs a server with HTTPS, company logins and backups. Point `upload` at it
+with `DEFECTDOJO_URL` and `DEFECTDOJO_TOKEN`, and set
+`DD_DEDUPLICATION_ALGORITHM_PER_PARSER` there as in `dashboard/docker-compose.yml`.
+
+- Only full scans can be uploaded. After a scan of a few files, everything else would look fixed.
+- A finding is closed only when its scanner finished and could have seen it. Otherwise it stays open.
+- The baseline decides status, owner and due date. A change made in DefectDojo is set back by the next
+  upload, so make it with `cg-secscan baseline set`.
+- Every upload compares the open count in DefectDojo with the scan and fails if they differ.
+- No part of a secret is sent, not even the masked form.
+
+`release-check` stops on open secrets, on new or overdue findings at `high` or above, and on a scan that
+is incomplete, older than 2 days or from before the latest commit (`release` in `.cg-secscan.json`).
+
+`node scripts/demo.mjs` lists a six-step demo of all this on a small throwaway app.
+
 ## Suppressions
 
 Inline, on the line or the line above:
@@ -169,6 +198,8 @@ Set `CG_SECSCAN_HOME` to a local checkout to run from source instead of `npx`.
 cg-secscan scan [path] [--ci|--hook] [--scope full|changed] [--base ref] [--additional] [--only a,b] [--skip a,b] [--time-limit min] [--fail-on sev] [--no-baseline] [--format text|md|json|sarif] [--out dir]
 cg-secscan init [path] [--hook]
 cg-secscan baseline update|show|list|set
+cg-secscan upload [path] --report dir [--product name]
+cg-secscan release-check [path] --report dir
 cg-secscan deps [--since ref]
 cg-secscan tools status|install [name…]
 cg-secscan hook install|uninstall
@@ -181,6 +212,18 @@ cg-secscan detect [path]
 prints which were caught. The list is `tests/planted/cases.mjs`, including the gaps we know about.
 It never affects the results of another repo. When a real problem slips through somewhere, add it
 there first, then fix the tool.
+
+`rules/` holds Semgrep rules of our own, for gaps in the public packs. They always run.
+
+To test on Linux, as CI does:
+
+```bash
+docker build -t cg-secscan .
+docker run --rm --entrypoint sh cg-secscan -c "cd /opt/cg-secscan && npm test && npm run planted"
+```
+
+Do not mount a Windows checkout for a `changed` scan: its line endings differ, so git on Linux sees every
+file as changed. The result is right but slow. Clone inside the container, or run it on Windows.
 
 ## Adding a tool
 

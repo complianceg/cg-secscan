@@ -57,6 +57,8 @@ ${body.split('\n').map((l) => `    ${l}`).join('\n')}
 
 const CODE = {
   'js-command-injection': ['js', express("app.get('/a', (req, res) => { exec('ping -c 1 ' + req.query.host, (e, out) => res.send(out)); });")],
+  // the public Semgrep rule misses the node: prefix in this form everywhere, and in the form above on Linux
+  'js-command-injection-require': ['js', "const { exec } = require('node:child_process');\nconst app = require('express')();\napp.get('/a', (req, res) => { exec('ping -c 1 ' + req.query.host, (e, out) => res.send(out)); });"],
   'js-sql-injection': ['js', express("app.get('/a', (req, res) => { db.query(\"SELECT * FROM users WHERE id = '\" + req.query.id + \"'\", (e, rows) => res.json(rows)); });")],
   'js-ssrf': ['js', express("app.get('/a', async (req, res) => { const r = await fetch(req.query.url); res.send(await r.text()); });")],
   'js-path-traversal': ['js', express("app.get('/a/:name', (req, res) => { const p = path.join('/srv/uploads', req.params.name); res.send(fs.readFileSync(p)); });")],

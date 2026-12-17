@@ -22,6 +22,8 @@ export const DEFAULTS = {
   timeLimitMinutes: { changed: 10, full: 60 },
   // Days from when a problem is first accepted into the baseline until it is overdue; null = no due date.
   dueDays: { critical: 7, high: 30, medium: 90, low: null, info: null },
+  // release-check stops on overdue findings from this severity up, and on a scan older than this.
+  release: { failOn: 'high', maxReportAgeDays: 2 },
   // Suppressions: [{ tool?, rule?, path?, reason, expires? (YYYY-MM-DD) }]
   suppress: [],
   // configs: [] picks rule packs for the languages found (see suggestedSemgrep)

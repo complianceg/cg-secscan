@@ -1,13 +1,13 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJson, exists, nowIso, relPosix, matchesAny, gitIgnored } from './util.js';
+import { readJson, gitHead, nowIso, relPosix, matchesAny, gitIgnored } from './util.js';
 import { loadConfig } from './config.js';
 import { detectRepo } from './detect.js';
 import { selectAdapters } from './adapters/index.js';
 import { resolveScope, copyScope } from './scope.js';
 import { runner } from './exec.js';
 import { finalize, readCode, numberRepeats, inlineSuppression, configSuppression, applyExcludes, meetsThreshold, sortFindings } from './findings.js';
-import { loadBaseline, applyBaseline, resolvedSince, backlog, gateChanges } from './baseline.js';
+import { loadBaseline, applyBaseline, resolvedSince, backlog, gateChanges, couldSee } from './baseline.js';
 import { npmLockDiff, registryMeta } from './deps.js';
 import { dedupeSupplyChain, groupByPackage } from './supplychain.js';
 
@@ -135,24 +135,16 @@ export async function runScan(root, {
   for (const name of mandatoryTools) if (config.adapters?.[name] === false) notes.push(`adapters.${name}: false is ignored, because ${name} is mandatory`);
   if (config.failOnToolError === false) notes.push('failOnToolError: false is ignored: an incomplete scan always fails CI');
   if (!changedFiles && !toolRuns.some((t) => t.ran)) incomplete.push({ tool: 'all', why: 'no scanner ran' });
-  // A finding can only be called resolved by the scanner that reported it, looking at the whole tree, in
-  // a file it could read. A deleted secret is still in history, so that has to be read as well.
-  const clean = new Map(toolRuns.filter((t) => t.ran && !t.error).map((t) => [t.tool, t]));
-  const couldSee = (x) => {
-    if (changedFiles) return false;
-    if (x.category !== 'secrets' && x.file && !exists(path.resolve(root, x.file))) return true; // the file is gone
-    const run = clean.get(x.tool);
-    return !!run && !run.partial?.includes(x.file) && !(x.file && matchesAny(x.file, config.exclude))
-      && (x.category !== 'secrets' || !detect.hasGit || !!run.allHistory);
-  };
+  const seen = { scope, toolRuns, exclude: config.exclude, hasGit: detect.hasGit };
   const gone = resolvedSince(findings, baseline);
-  const resolved = useBaseline ? gone.filter(couldSee) : [];
+  const resolved = useBaseline ? gone.filter((x) => couldSee(seen, x, root)) : [];
   const toolVersions = Object.fromEntries(toolRuns.filter((t) => t.ran).map((t) => [t.tool, t.version]));
   return {
     cgSecscanVersion: CG_SECSCAN_VERSION,
     root, mode, startedAt: new Date(startedAt).toISOString(), finishedAt: nowIso(), ms: Date.now() - startedAt,
     detect: { languages: Object.fromEntries(detect.languages), lockfiles: Object.fromEntries(Object.entries(detect.lockfiles).map(([k, v]) => [k, v.length])), files: detect.fileCount },
     scope: { kind: scope.kind, base: scope.base || null, files: changedFiles ? changedFiles.size : null },
+    commit: detect.hasGit ? gitHead(root) : null, hasGit: detect.hasGit, exclude: config.exclude,
     partial: toolRuns.flatMap((t) => (t.partial || []).map((file) => ({ tool: t.tool, file }))),
     toolRuns, toolVersions,
     threshold,
@@ -165,7 +157,7 @@ export async function runScan(root, {
     advisory: serious.length - blocking.length,
     resolved,
     backlog: useBaseline ? backlog(findings, baseline, resolved, config) : null,
-    unchecked: changedFiles ? [] : gone.filter((x) => !couldSee(x)).map((x) => x.fingerprint),
+    unchecked: changedFiles ? [] : gone.filter((x) => !couldSee(seen, x, root)).map((x) => x.fingerprint),
     gateChanges: gateChanges(root, scope.from),
     timeLimit: minutes,
     baseline: { exists: !!baseline.updatedAt, commit: baseline.commit, updatedAt: baseline.updatedAt, size: Object.keys(baseline.findings).length },

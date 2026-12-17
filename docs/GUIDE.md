@@ -50,6 +50,9 @@ plugin/            the Claude Code plugin (/cg-secscan and its triage agent)
 tests/             the tests, and tests/planted: known problems the tool must catch
 docs/security.yml  the one CI file you add by hand; drop it in .github/workflows/
 docs/GUIDE.md      this file
+dashboard/         DefectDojo for a trial on one machine (scripts/dashboard.mjs)
+rules/             Semgrep rules of our own
+Dockerfile         the scanner on Linux, as in CI
 ```
 
 This repository *is* the tool — `package.json` and `.github/workflows/` sit at the root
@@ -337,6 +340,8 @@ cg-secscan scan [path] [--ci|--hook] [--scope full|changed] [--base ref] [--addi
              [--no-baseline] [--format text|md|json|sarif] [--out dir]
 cg-secscan init [path] [--hook]
 cg-secscan baseline update|show|list|set
+cg-secscan upload [path] --report dir [--product name]      # to DefectDojo, full scans only
+cg-secscan release-check [path] --report dir
 cg-secscan deps [--since ref]
 cg-secscan tools status|install [name...]
 cg-secscan hook install|uninstall

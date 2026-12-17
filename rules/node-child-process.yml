@@ -1,0 +1,48 @@
+# The public Semgrep rule only knows 'child_process'. With the 'node:' prefix it finds nothing on Linux
+# (on Windows it half works, because "node:" is read as a drive letter).
+rules:
+  - id: cg-secscan-node-child-process
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: A function argument reaches a child_process call. If it can come from a user, this is a command injection. Use execFile or spawn with a fixed command and an argument list.
+    metadata:
+      cwe: ['CWE-78: OS Command Injection']
+      confidence: LOW
+      impact: HIGH
+      likelihood: LOW
+    mode: taint
+    pattern-sources:
+      - patterns:
+          - pattern-inside: |
+              function ... (..., $ARG, ...) { ... }
+          - focus-metavariable: $ARG
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  import { ..., $F, ... } from 'node:child_process'
+                  ...
+              - pattern-inside: |
+                  import { ..., $ORIG as $F, ... } from 'node:child_process'
+                  ...
+              - pattern-inside: |
+                  const { ..., $F, ... } = require('node:child_process')
+                  ...
+          - pattern: $F($CMD, ...)
+          - pattern-not: $F("...", ...)
+          - focus-metavariable: $CMD
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  import $CP from 'node:child_process'
+                  ...
+              - pattern-inside: |
+                  import * as $CP from 'node:child_process'
+                  ...
+              - pattern-inside: |
+                  $CP = require('node:child_process')
+                  ...
+          - pattern: $CP.$M($CMD, ...)
+          - pattern-not: $CP.$M("...", ...)
+          - metavariable-regex: { metavariable: $M, regex: ^(exec|execSync|spawn|spawnSync|execFile|execFileSync)$ }
+          - focus-metavariable: $CMD

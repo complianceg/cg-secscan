@@ -18,6 +18,7 @@
   "files": [
     "bin",
     "src",
+    "rules",
     "scripts",
     "tools.json",
     "README.md",

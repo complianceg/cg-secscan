@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { readJson, writeJson, exists, nowIso, gitHead, gitShow, SEVERITY_ORDER } from './util.js';
+import { readJson, writeJson, exists, nowIso, gitHead, gitShow, matchesAny, SEVERITY_ORDER } from './util.js';
 import { BASELINE_FILE, CONFIG_FILE, DEFAULTS } from './config.js';
 
 /**
@@ -129,6 +129,19 @@ export function setEntries(baseline, fingerprints, change) {
   });
   for (const [fp, e] of next) baseline.findings[fp] = e;
   return next.length;
+}
+
+/**
+ * Could this scan have reported `x` ({ tool, category, file }) if it were still there? Only then does its
+ * absence mean it was fixed: its own scanner finished, on the whole tree, in a file it could read. A
+ * deleted secret is still in history, so for secrets all of that has to be read as well.
+ */
+export function couldSee(report, x, root) {
+  if (report.scope.kind !== 'full') return false;
+  if (x.category !== 'secrets' && x.file && exists(root) && !exists(path.resolve(root, x.file))) return true; // the file is gone
+  const run = report.toolRuns.find((t) => t.tool === x.tool && t.ran && !t.error);
+  return !!run && !run.partial?.includes(x.file) && !(x.file && matchesAny(x.file, report.exclude || []))
+    && (x.category !== 'secrets' || report.hasGit === false || !!run.allHistory);
 }
 
 /** Findings in the baseline that no longer occur (fixed or moved). */
