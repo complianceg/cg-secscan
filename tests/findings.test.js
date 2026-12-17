@@ -38,8 +38,9 @@ test('secrets fingerprint uses the secret hash, not the line', () => {
   assert.equal(a.fingerprint, b.fingerprint);
 });
 
-test('inline suppression on the same line and the line above, with optional rule id', () => {
+test('inline suppression on the same line and the line above, with optional rule id', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-secscan-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   fs.writeFileSync(path.join(dir, 'a.js'), [
     'const x = 1;',
     'fetch(url); // cg-secscan-ignore: ssrf allow-listed upstream',

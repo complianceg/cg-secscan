@@ -1,7 +1,7 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { run, matchesAny } from './util.js';
+import { tempDir } from './exec.js';
 
 /**
  * What a scan covers.
@@ -49,8 +49,7 @@ function defaultBase(root) {
  * take a folder read nothing else. Returns { dir, count, remove }.
  */
 export function copyScope(root, scope) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-secscan-scope-'));
-  const remove = () => fs.rmSync(dir, { recursive: true, force: true });
+  const { dir, remove } = tempDir('cg-secscan-scope-');
   try {
     let count = 0;
     if (scope.kind === 'staged') {

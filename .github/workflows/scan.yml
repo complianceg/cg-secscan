@@ -10,6 +10,9 @@
 # The caller's repo is checked out; cg-secscan itself is checked out at the same ref as this file.
 # Thresholds, adapters and suppressions come from the caller's .cg-secscan.json; the committed
 # .cg-secscan/baseline.json decides what counts as new.
+#
+# Semgrep, gitleaks and osv-scanner always run and decide the result. Sighthound, npm audit and
+# pip-audit run on full scans, for review only: they can neither fail the build nor hold it up.
 
 name: cg-secscan
 
@@ -32,22 +35,22 @@ on:
         description: override the CI threshold (critical|high|medium|low|info|none)
         type: string
         default: ''
-      only:
-        description: comma-separated adapters to run (default all that apply)
-        type: string
-        default: ''
-      semgrep:
-        description: install and run Semgrep CE
+      additional:
+        description: run the additional scanners on scope "changed" too (a full scan always does)
         type: boolean
-        default: true
+        default: false
       pip-audit:
-        description: install and run pip-audit for pinned requirements files
+        description: allow pip-audit, an additional scanner for pinned requirements files
         type: boolean
         default: true
       sighthound:
-        description: build (cached) and run Sighthound
+        description: allow Sighthound, an additional scanner (built once, then cached)
         type: boolean
         default: true
+      time-limit:
+        description: minutes before scanners still running are stopped, which fails the scan (default 10 for changed, 60 for full)
+        type: string
+        default: ''
       comment:
         description: post the report as a PR comment
         type: boolean
@@ -70,6 +73,7 @@ on:
 jobs:
   scan:
     runs-on: ubuntu-latest
+    timeout-minutes: 120     # last resort; the scan has its own limit, which still gives a report
     steps:
       - name: checkout caller
         uses: actions/checkout@v4
@@ -89,19 +93,20 @@ jobs:
           node-version: 22
 
       - name: semgrep
-        if: inputs.semgrep
         run: |
           pip install --quiet "$(node -p "require('./.cg-secscan-tool/tools.json').semgrep.pip")"
           semgrep --version
 
       - name: pip-audit
-        if: inputs.pip-audit
+        if: inputs.pip-audit && (inputs.scope == 'full' || inputs.additional)
+        continue-on-error: true
         run: |
           pip install --quiet "$(node -p "require('./.cg-secscan-tool/tools.json')['pip-audit'].pip")"
           pip-audit --version
 
       - name: cache sighthound
-        if: inputs.sighthound
+        if: inputs.sighthound && (inputs.scope == 'full' || inputs.additional)
+        continue-on-error: true
         id: sh-cache
         uses: actions/cache@v4
         with:
@@ -109,7 +114,9 @@ jobs:
           key: sighthound-${{ hashFiles('.cg-secscan-tool/tools.json') }}-${{ runner.os }}
 
       - name: build sighthound
-        if: inputs.sighthound && steps.sh-cache.outputs.cache-hit != 'true'
+        if: inputs.sighthound && (inputs.scope == 'full' || inputs.additional) && steps.sh-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 30
         run: |
           TAG="$(node -p "require('./.cg-secscan-tool/tools.json').sighthound.version")"
           cargo install --locked --git https://github.com/Corgea/Sighthound --tag "$TAG" sighthound \
@@ -123,8 +130,8 @@ jobs:
         working-directory: ${{ inputs.working-directory }}
         env:
           FAIL_ON: ${{ inputs.fail-on }}
-          ONLY: ${{ inputs.only }}
-          SEMGREP: ${{ inputs.semgrep }}
+          ADDITIONAL: ${{ inputs.additional }}
+          TIME_LIMIT: ${{ inputs.time-limit }}
           PIP_AUDIT: ${{ inputs.pip-audit }}
           SIGHTHOUND: ${{ inputs.sighthound }}
           SCOPE: ${{ inputs.scope }}
@@ -134,12 +141,12 @@ jobs:
           mkdir -p "$GITHUB_WORKSPACE/cg-secscan-out"
           ARGS=(scan --ci --quiet --out "$GITHUB_WORKSPACE/cg-secscan-out")
           [ -n "$FAIL_ON" ] && ARGS+=(--fail-on "$FAIL_ON")
-          [ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
+          [ "$ADDITIONAL" = "true" ] && ARGS+=(--additional)
+          [ -n "$TIME_LIMIT" ] && ARGS+=(--time-limit "$TIME_LIMIT")
           ARGS+=(--scope "$SCOPE")
           [ "$SCOPE" = "changed" ] && ARGS+=(--base "$BASE")
-          # switched off on purpose by the caller; anything else that is missing fails the scan
+          # only additional scanners can be switched off
           SKIP=()
-          [ "$SEMGREP" = "false" ] && SKIP+=(semgrep)
           [ "$PIP_AUDIT" = "false" ] && SKIP+=(pip-audit)
           [ "$SIGHTHOUND" = "false" ] && SKIP+=(sighthound)
           [ ${#SKIP[@]} -gt 0 ] && ARGS+=(--skip "$(IFS=,; echo "${SKIP[*]}")")

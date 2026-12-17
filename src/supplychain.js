@@ -43,6 +43,7 @@ export function dedupeSupplyChain(findings, root) {
           const bareId = keep.ruleId.split('/').pop();
           keep.message = keep.message.replace(`: ${bareId}.`, `: ${o.extra.title}.`).replace(`: ${bareId}`, `: ${o.extra.title}`);
         }
+        if (!keep.extra.fixedIn && o.extra?.fixedIn) { keep.extra.fixedIn = o.extra.fixedIn; keep.message += `. Fixed in ${o.extra.fixedIn}`; }
         if (!keep.extra.fixedIn && o.extra?.fixAvailable) keep.extra.fixAvailable = o.extra.fixAvailable;
         if (keep.extra.direct === undefined && o.extra?.direct !== undefined) keep.extra.direct = o.extra.direct;
       }
@@ -88,10 +89,11 @@ export function advisoryId(f) {
 }
 
 function score(f) {
-  let s = 0;
+  // The mandatory scanner always wins the row. The others do not run on every scan, and the row's tool is
+  // part of its identity, so a known advisory would otherwise look new whenever they are left out.
+  let s = f.tool === 'osv-scanner' ? 10 : 0;
   if (f.extra?.fixedIn) s += 2;
   if (f.extra?.version && !/[<>=~^ ]/.test(f.extra.version)) s += 2; // exact version beats a range
-  if (f.tool === 'osv-scanner') s += 1;
   return s;
 }
 

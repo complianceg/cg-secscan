@@ -8,17 +8,20 @@ export const INVARIANTS_FILE = path.join(STATE_DIR, 'invariants.md');
 
 export const DEFAULTS = {
   version: 1,
-  // "auto" enables an adapter when the repo looks like it applies; true/false forces it.
+  // Mandatory on every scan, whatever is set here: semgrep, gitleaks, osv-scanner. If one is missing or
+  // fails, the scan is INCOMPLETE, which fails the run in ci mode.
+  // Additional, never affect the result: sighthound, npm-audit, pip-audit. "auto" runs them on full scans
+  // when the repo looks like they apply, true on every scan, false never.
   adapters: { sighthound: 'auto', semgrep: 'auto', 'npm-audit': 'auto', 'osv-scanner': 'auto', 'pip-audit': 'auto', gitleaks: 'auto' },
   exclude: ['**/node_modules/**', '**/dist/**', '**/build/**', '**/coverage/**', '**/*.min.js', '**/vendor/**'],
   // Minimum severity of a NEW finding that fails the run, per mode.
   failOn: { local: 'none', ci: 'high', hook: 'none' },
   // The commit hook always fails on a new secret, whatever failOn.hook says.
   hookFailOnSecrets: true,
-  // A scanner that applies to the repo but is missing or failed makes the scan INCOMPLETE, which
-  // fails the run in ci mode. Set false per repo while an upstream bug is open; the report still
-  // says INCOMPLETE. To leave a scanner out on purpose, set adapters.<name> to false.
-  failOnToolError: true,
+  // Scanners still running after this many minutes are stopped, which makes the scan INCOMPLETE.
+  timeLimitMinutes: { changed: 10, full: 60 },
+  // Days from when a problem is first accepted into the baseline until it is overdue; null = no due date.
+  dueDays: { critical: 7, high: 30, medium: 90, low: null, info: null },
   // Suppressions: [{ tool?, rule?, path?, reason, expires? (YYYY-MM-DD) }]
   suppress: [],
   // configs: [] picks rule packs for the languages found (see suggestedSemgrep)

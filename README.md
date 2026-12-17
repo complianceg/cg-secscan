@@ -1,15 +1,19 @@
 # cg-secscan
 
 One security scan for any repo. It runs the scanners that apply, merges their output into
-a single fingerprinted finding list, hides what you have already accepted, and fails only
-on new findings above a threshold. A Claude Code plugin does the part scanners cannot:
+a single fingerprinted finding list, separates what is new from what is already known, and fails
+only on new findings above a threshold. A Claude Code plugin does the part scanners cannot:
 reading the code around each finding and checking your diff against the security rules
 you wrote down.
+
+Semgrep, gitleaks and osv-scanner are **mandatory**: they run on every scan and decide the result,
+and without them a scan is INCOMPLETE. Sighthound, npm audit and pip-audit are **additional**: they
+run on full scans (or with `--additional`), for review only, and never fail a build.
 
 | Layer | Tool | Finds |
 |---|---|---|
 | SAST | [Sighthound](https://github.com/Corgea/Sighthound) (tree-sitter, taint) | injection, SSRF, path traversal, XSS, eval |
-| SAST | [Semgrep CE](https://github.com/semgrep/semgrep) (CI, Linux) | the same classes with 2,000+ framework-aware rules |
+| SAST | [Semgrep CE](https://github.com/semgrep/semgrep) | the same classes with 2,000+ framework-aware rules |
 | Secrets | [gitleaks](https://github.com/gitleaks/gitleaks) | tokens and keys in the tree or the history |
 | Supply chain | `npm audit` + [osv-scanner](https://github.com/google/osv-scanner) | known advisories in npm, Python (uv, poetry, Pipfile, PDM, requirements), Go, Cargo, Ruby, PHP lockfiles, deduped |
 | Supply chain | [pip-audit](https://github.com/pypa/pip-audit) (CI, or where pip works) | pinned `requirements*.txt` against the PyPI advisory DB, merged with the osv rows |
@@ -30,23 +34,24 @@ npx --yes github:complianceg/cg-secscan scan --ci        # fail on new high/crit
 `init` writes three files you commit:
 
 - `.cg-secscan.json`: adapters, excludes, thresholds, suppressions, Semgrep rulesets.
-- `.cg-secscan/baseline.json`: fingerprints of every finding you have accepted, with the commit.
+- `.cg-secscan/baseline.json`: every known finding, with its status, owner and due date.
 - `.cg-secscan/invariants.md`: plain-language rules for this repo that the Claude plugin checks.
 
 Scanner binaries land in `~/.cg-secscan/bin`, or `CG_SECSCAN_TOOLS_DIR` if set. `cg-secscan tools status`
 shows what is installed; `cg-secscan tools install` fetches osv-scanner and gitleaks. Sighthound
 needs a Rust build (`cargo install --git https://github.com/Corgea/Sighthound --tag 1.0 sighthound`)
-and Semgrep runs where pip works (Linux, macOS, WSL); pip-audit installs with `pip install pip-audit`
-anywhere. All three are optional locally and always on in CI. A `pyproject.toml` without a lockfile
+and Semgrep and pip-audit install with pip. Without Semgrep a local scan still runs, but says
+INCOMPLETE. A `pyproject.toml` without a lockfile
 is reported as a gap: Python supply chain needs `uv.lock`, `poetry.lock` or pinned requirements.
 
 ## Where it runs
 
 | Where | Command | Scope | Fails on |
 |---|---|---|---|
-| Commit hook | installed by `init --hook` | staged files; Sighthound, gitleaks, lockfile diff; ~2 s | a new secret |
+| Commit hook | installed by `init --hook` | staged files; gitleaks, and osv-scanner if a lockfile is staged | a new secret |
 | Local | `cg-secscan scan` | whole tree, every installed tool | nothing, unless `--fail-on` |
-| CI | reusable workflow | whole tree, all tools, gitleaks history, registry metadata | new high/critical vs baseline |
+| CI, pull request | reusable workflow, `scope: changed` | changed files, mandatory scanners, 10 minutes at most | new high/critical, any unsettled secret, or INCOMPLETE |
+| CI, nightly | reusable workflow, `scope: full` | whole tree and history, all tools, 60 minutes at most | the same |
 | Claude Code | `/cg-secscan` | all of the above, plus triage and invariants | your judgment |
 
 Thresholds are per mode in `.cg-secscan.json`:
@@ -78,8 +83,41 @@ number. Editing code above a finding does not make it "new"; changing the flagge
 does. The same flagged code appearing again in a file counts as a new finding. Supply-chain findings key on advisory, package, version and lockfile. Secrets key
 on a hash of the value, never the value.
 
-`cg-secscan baseline update` accepts the current state. The report lists findings that
-disappeared since the baseline so you can prune it.
+`cg-secscan baseline update` runs a full scan and records what it finds. Owners, statuses and due
+dates are kept, fixed findings drop out, and entries whose scanner did not finish stay.
+
+## Keeping track of known findings
+
+In the baseline means known, not fixed. Every report, whatever it scanned, counts what is known and
+still open in the whole repository, and lists what is overdue.
+
+Each entry has a status, an owner and a due date. The due date is set when a finding is first
+recorded: 7 days for critical, 30 for high, 90 for medium (`dueDays` in `.cg-secscan.json`).
+
+| Status | Meaning |
+|---|---|
+| `open` | still to be fixed |
+| `accepted` | a risk taken on purpose until its due date, then open again |
+| `false-positive` | checked, not a problem |
+| `rotated` | a secret that no longer works |
+
+Everything but `open` needs a reason and the name of who approved it:
+
+```bash
+cg-secscan baseline list --overdue
+cg-secscan baseline set --path "server/**" --owner payments-team
+cg-secscan baseline set --id 3f9a1c20 --status false-positive --reason "input is a constant" --approved-by sam
+```
+
+- A secret cannot be accepted. It keeps failing every scan that reads it until it is marked
+  `rotated` or `false-positive`. Possible record IDs are the exception: they are tracked like any
+  other finding, since most of them are not secrets.
+- Overdue findings are reported, they do not fail the scan.
+- A finding is only called resolved by a full scan in which its own scanner finished and could read
+  the file. Until then it stays open. Moving a file makes its findings new, since the path is part of
+  their identity.
+- A branch can edit the baseline or the config, so its report says when it does. Put `.cg-secscan.json`
+  and `.cg-secscan/` in CODEOWNERS so those changes need a security review.
 
 ## Suppressions
 
@@ -108,7 +146,7 @@ jobs:
       pull-requests: write
 ```
 
-It installs Semgrep, builds Sighthound once and caches it, fetches the pinned binaries,
+It installs Semgrep, fetches the pinned binaries, builds Sighthound once for full scans and caches it,
 runs `cg-secscan scan --ci`, writes the report to the job summary, updates one PR comment in
 place, uploads `report.md`, `report.json` and `results.sarif`, and fails the job on new
 findings above the threshold. Pin the tag.
@@ -128,9 +166,9 @@ Set `CG_SECSCAN_HOME` to a local checkout to run from source instead of `npx`.
 ## Commands
 
 ```
-cg-secscan scan [path] [--ci|--hook] [--scope full|changed] [--base ref] [--only a,b] [--skip a,b]   # adapters: sighthound semgrep npm-audit osv-scanner pip-audit gitleaks [--fail-on sev] [--no-baseline] [--format text|md|json|sarif] [--out dir]
+cg-secscan scan [path] [--ci|--hook] [--scope full|changed] [--base ref] [--additional] [--only a,b] [--skip a,b] [--time-limit min] [--fail-on sev] [--no-baseline] [--format text|md|json|sarif] [--out dir]
 cg-secscan init [path] [--hook]
-cg-secscan baseline update|show
+cg-secscan baseline update|show|list|set
 cg-secscan deps [--since ref]
 cg-secscan tools status|install [name…]
 cg-secscan hook install|uninstall
@@ -147,8 +185,9 @@ there first, then fix the tool.
 ## Adding a tool
 
 One file in `src/adapters/` exporting `name`, `category`, `applies(detect)`, `available()`,
-`version(bin)`, `scan({ root, bin, config, detect, mode })` and a pure `parse()` that the
-tests can drive from a saved sample in `tests/samples/`. Pin the binary in `tools.json`
+`version(bin)`, `scan({ root, bin, config, detect, mode, exec })` and a pure `parse()` that the
+tests can drive from a saved sample in `tests/samples/`. Start the scanner with `await exec(...)`, which
+stops it at the time limit. Add `export const mandatory = true` only if it should decide the result. Pin the binary in `tools.json`
 with its SHA-256. Register it in `src/adapters/index.js`.
 
 ## Design notes
@@ -167,10 +206,12 @@ with its SHA-256. Register it in `src/adapters/index.js`.
 - npm audit and osv-scanner report the same advisories; rows are merged on advisory id and
   package, the osv row wins (exact version, correct fixed-in), and `extra.alsoReportedBy`
   records the other.
-- A scanner that applies to the repo but is missing or fails makes the scan INCOMPLETE, which fails
-  CI: zero findings from a scanner that did not run means nothing. Leave one out on purpose with
-  `--skip` or `"adapters": { "name": false }`. `failOnToolError: false` in `.cg-secscan.json` stops
-  it failing the build while an upstream bug is open; the report still says INCOMPLETE.
+- A mandatory scanner that applies to the repo but is missing, fails, is left out or runs out of time
+  makes the scan INCOMPLETE, which fails CI: zero findings from a scanner that did not run means
+  nothing. No setting in the repo changes that. The same problem in an additional scanner is a warning;
+  switch one off with `"adapters": { "sighthound": false }`.
+- Mandatory scanners run side by side. The additional ones start when those are done, so they cannot
+  slow them down.
   A Semgrep rule that runs out of time on a file counts as a failure; a file Semgrep could only partly
   parse is listed in the report. Known: Sighthound 1.0 panics on Linux in repos with a nested `.gitignore`
   (`ignore` crate, "path is expected to be under the root"); Windows is unaffected.

@@ -20,8 +20,8 @@ export function version(bin) {
   return (r.stdout.match(/\d+\.\d+(?:\.\d+)?/) || [null])[0];
 }
 
-export function scan({ root, bin }) {
-  const r = run(bin, ['-o', 'json', '.'], { cwd: root });
+export async function scan({ root, bin, exec }) {
+  const r = await exec(bin, ['-o', 'json', '.'], { cwd: root });
   if (r.error) return { findings: [], error: r.error.message };
   const text = r.stdout.trim();
   const start = text.indexOf('[');

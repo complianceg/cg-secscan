@@ -35,8 +35,9 @@ function repo(t) {
 /** Scan with a stand-in scanner that reports every line containing BAD in the folder it is given. */
 async function scan(dir, opts = {}, adapter = {}) {
   const seen = [];
+  const real = ADAPTERS.splice(0); // no mandatory scanner to miss: only the stand-in exists
   ADAPTERS.push({
-    name: 'fake', category: 'sast', applies: () => true, available: () => ({ ok: true, bin: 'fake' }), version: () => '1',
+    name: 'fake', category: 'sast', mandatory: true, applies: () => true, available: () => ({ ok: true, bin: 'fake' }), version: () => '1',
     scan: ({ root }) => {
       const findings = [];
       for (const f of fs.readdirSync(root, { recursive: true })) {
@@ -49,7 +50,7 @@ async function scan(dir, opts = {}, adapter = {}) {
     },
     ...adapter,
   });
-  try { return { r: await runScan(dir, { mode: 'ci', only: ['fake'], ...opts }), seen: seen.sort() }; } finally { ADAPTERS.pop(); }
+  try { return { r: await runScan(dir, { mode: 'ci', ...opts }), seen: seen.sort() }; } finally { ADAPTERS.splice(0, Infinity, ...real); }
 }
 
 test('scope changed: scanners are given only the files changed on the branch', async (t) => {

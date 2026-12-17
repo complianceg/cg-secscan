@@ -3,6 +3,7 @@ import { resolveTool } from '../tools.js';
 
 export const name = 'osv-scanner';
 export const category = 'supply-chain';
+export const mandatory = true;
 
 export function applies(detect) {
   return detect.anyLockfile;
@@ -18,9 +19,9 @@ export function version(bin) {
   return ((r.stdout + r.stderr).match(/\d+\.\d+\.\d+/) || [null])[0];
 }
 
-export function scan({ root, bin }) {
+export async function scan({ root, bin, exec }) {
   // Exit code 1 means "vulnerabilities found", not an error.
-  const r = run(bin, ['scan', 'source', '--format', 'json', '--recursive', '.'], { cwd: root });
+  const r = await exec(bin, ['scan', 'source', '--format', 'json', '--recursive', '.'], { cwd: root });
   if (r.error) return { findings: [], error: r.error.message };
   const text = r.stdout.trim();
   const start = text.indexOf('{');

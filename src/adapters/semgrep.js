@@ -5,6 +5,7 @@ const SAST_LANGS = ['javascript', 'typescript', 'python', 'java', 'go', 'ruby', 
 
 export const name = 'semgrep';
 export const category = 'sast';
+export const mandatory = true;
 
 export function applies(detect) {
   return SAST_LANGS.some((l) => detect.languages.has(l));
@@ -34,7 +35,7 @@ export function suggestedSemgrep(detect) {
   return [...new Set(c)];
 }
 
-export function scan({ root, bin, config, detect }) {
+export async function scan({ root, bin, config, detect, exec }) {
   const configs = config.semgrep?.configs?.length ? config.semgrep.configs : suggestedSemgrep(detect);
   const args = ['scan', '--json', '--metrics=off', '--quiet', '--disable-version-check',
     // the defaults give up on a rule after 5 s and drop a file after 3 such rules, without saying so
@@ -44,7 +45,7 @@ export function scan({ root, bin, config, detect }) {
   // matches and scans them all, so excluded files were scanned and others reported twice.
   for (const g of config.exclude || []) args.push(`--exclude=${g.replace(/^\*\*\//, '')}`);
   args.push(...(config.semgrep?.extraArgs || []), '.');
-  const r = run(bin, args, { cwd: root, env: { ...process.env, SEMGREP_SEND_METRICS: 'off' } });
+  const r = await exec(bin, args, { cwd: root, env: { ...process.env, SEMGREP_SEND_METRICS: 'off' } });
   if (r.error) return { findings: [], error: r.error.message };
   const text = r.stdout.trim();
   const start = text.indexOf('{');

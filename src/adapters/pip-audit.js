@@ -33,7 +33,7 @@ export function version(bin) {
   return ((r.stdout + r.stderr).match(/\d+\.\d+\.\d+/) || [null])[0];
 }
 
-export function scan({ root, bin, detect }) {
+export async function scan({ root, bin, detect, exec }) {
   const findings = [];
   const errors = [];
   for (const req of detect.lockfiles.pythonRequirements) {
@@ -41,7 +41,7 @@ export function scan({ root, bin, detect }) {
     const base = isPython(bin) ? [bin, ['-m', 'pip_audit']] : [bin, []];
     // --no-deps: audit exactly what the file pins; resolving would need a build environment and network.
     const args = [...base[1], '-r', req, '--no-deps', '--format', 'json', '--progress-spinner', 'off', '--disable-pip'];
-    const r = run(base[0], args, { cwd: path.dirname(req) });
+    const r = await exec(base[0], args, { cwd: path.dirname(req) });
     if (r.error) { errors.push(`${rel}: ${r.error.message}`); continue; }
     const text = r.stdout.trim();
     const start = text.indexOf('{');

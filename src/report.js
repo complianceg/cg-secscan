@@ -14,6 +14,14 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
     for (const x of r.incomplete) L.push(`> - ${x.tool}: ${oneLine(x.why).slice(0, 300)}`);
     L.push('');
   }
+  if (r.gateChanges) { L.push(`> ⚠️ **${gateText(r)}** Check this before approving.`); L.push(''); }
+  if (r.warnings.length) {
+    L.push('Additional scanners with a problem (does not affect the result):');
+    L.push('');
+    for (const x of r.warnings) L.push(`- ${x.tool}: ${oneLine(x.why).slice(0, 300)}`);
+    L.push('');
+  }
+  for (const n of r.notes) L.push(`> ℹ️ ${n}`, '');
   if (r.partial.length) {
     L.push(`> ℹ️ ${partialText(r)}: ${r.partial.slice(0, 10).map((x) => x.file).join(', ')}${r.partial.length > 10 ? ', …' : ''}`);
     L.push('');
@@ -31,8 +39,8 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
     (skipped.length ? ` Skipped: ${skipped.map((t) => `${t.tool} (${t.reason})`).join('; ')}.` : ''));
   const sev = Object.entries(r.counts.bySeverity).sort((a, b) => sevRank(b[0]) - sevRank(a[0])).map(([s, n]) => `${SEV_ICON[s] || ''} ${n} ${s}`).join(' · ');
   if (sev) L.push(`\nNew by severity: ${sev}`);
-  if (!r.baseline.exists) L.push('\n_No baseline yet. Run `cg-secscan baseline update` after review to accept the current state._');
-  else L.push(`\nBaseline: ${r.baseline.size} accepted finding(s), updated ${r.baseline.updatedAt}${r.baseline.commit ? ` at ${r.baseline.commit.slice(0, 8)}` : ''}.`);
+  if (!r.baseline.exists) L.push('\n_No baseline yet. Run `cg-secscan baseline update` after review to record the current state._');
+  else L.push(`\nBaseline: ${r.baseline.size} known finding(s), updated ${r.baseline.updatedAt}${r.baseline.commit ? ` at ${r.baseline.commit.slice(0, 8)}` : ''}.`);
   L.push('');
 
   if (r.newFindings.length) {
@@ -65,6 +73,20 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
     }
   } else {
     L.push('### New findings\n\nNone.\n');
+  }
+
+  const b = r.backlog;
+  if (b?.open) {
+    L.push(`### Known and still open (${b.open})`);
+    L.push('');
+    L.push(`Not fixed, and not new. Counted over the whole repository: ${fmtCounts(b, true)}.${backlogDetail(b)}`);
+    L.push('');
+    if (b.overdue) {
+      L.push(`Overdue (${b.overdue}):`, '');
+      for (const x of b.overdueList.slice(0, 20)) L.push(`- ${SEV_ICON[x.severity] || ''} **${x.severity}** \`${x.ruleId}\` ${loc(x)} · due ${x.due} · ${x.owner || 'no owner'}`);
+      if (b.overdue > 20) L.push(`- …and ${b.overdue - 20} more (\`cg-secscan baseline list --overdue\`)`);
+      L.push('');
+    }
   }
 
   const depsWithChange = r.deps.filter((d) => d.added?.length || d.changed?.length || d.removed?.length || d.flags?.length || d.error);
@@ -101,7 +123,8 @@ function verdictOf(r) {
   if (r.mode === 'hook') return { icon: '✅', text: 'PASS (staged files only)' };
   if (r.threshold === 'none') return { icon: 'ℹ️', text: 'DONE (no threshold set, so nothing can fail)' };
   if (r.scope.kind !== 'full' && !r.scope.files) return { icon: 'ℹ️', text: 'NOTHING TO SCAN (no files changed)' };
-  return { icon: '✅', text: `PASS (nothing new at ${r.threshold} or above${r.scope.kind === 'full' ? '' : ', changed files only'})` };
+  const from = r.advisory ? ` from the mandatory scanners; ${r.advisory} from the additional ones to review` : '';
+  return { icon: '✅', text: `PASS (nothing new at ${r.threshold} or above${from}${r.scope.kind === 'full' ? '' : ', changed files only'})` };
 }
 
 function scopeText(r) {
@@ -112,8 +135,26 @@ function scopeText(r) {
 function partialText(r) { return `${r.partial.length} file(s) were only partly read by ${[...new Set(r.partial.map((x) => x.tool))].join(', ')}`; }
 
 function headline(r) {
-  const c = r.counts;
-  return `${c.new || 0} to review · ${c.suppressed || 0} hidden by suppressions · ${c.baseline || 0} accepted in the baseline · ${c.excluded || 0} in excluded paths`;
+  const c = r.counts, b = r.backlog;
+  return [
+    `${c.new || 0} to review`,
+    b ? `${b.open} known and still open${b.overdue ? ` (${b.overdue} overdue)` : ''}` : 'baseline not used',
+    b?.accepted ? `${b.accepted} accepted risks` : '',
+    b?.falsePositive ? `${b.falsePositive} marked false positive` : '',
+    b?.rotated ? `${b.rotated} rotated secrets` : '',
+    `${c.suppressed || 0} hidden by suppressions`,
+    `${c.excluded || 0} in excluded paths`,
+  ].filter(Boolean).join(' · ');
+}
+
+function backlogDetail(b) {
+  return [b.secrets ? ` ${b.secrets} secret(s) to rotate or check.` : '', b.unowned ? ` ${b.unowned} without an owner.` : ''].join('');
+}
+
+function gateText(r) {
+  const g = r.gateChanges;
+  const parts = [g.added && `adds ${g.added} baseline entries`, g.edited && `edits ${g.edited}`, g.removed && `removes ${g.removed}`, g.config && 'changes .cg-secscan.json'].filter(Boolean);
+  return `This branch changes what the scan lets through: ${parts.join(', ')}.`;
 }
 
 /** Every suppressed finding, uncapped: the report itself only shows totals per suppression. */
@@ -153,8 +194,9 @@ function fmtFinding(f) {
   const head = `- ${SEV_ICON[f.severity] || ''} **${f.severity}** \`${f.ruleId}\` ${loc(f)}`;
   const body = `  ${oneLine(f.message)}${f.cwe ? ` [${f.cwe}]` : ''}${f.extra?.confidence ? ` (confidence ${f.extra.confidence})` : ''}`;
   const snip = f.snippet && f.category === 'sast' ? `\n  \`${oneLine(f.snippet).slice(0, 140)}\`` : '';
+  const known = f.tracked ? `\n  Already in the baseline${f.tracked.owner ? ` (${f.tracked.owner})` : ''}, but a secret counts until it is marked rotated or false-positive.` : '';
   const same = f.extra?.sameCodeAtLines ? `\n  Same code at lines ${f.extra.sameCodeAtLines.join(', ')}: check each.` : '';
-  return `${head}\n${body}${snip}${same}`;
+  return `${head}\n${body}${snip}${same}${known}`;
 }
 
 function loc(f) { return f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : ''; }
@@ -170,6 +212,9 @@ export function toText(r) {
   if (r.partial.length) lines.push(`  note: ${partialText(r)} (listed in report.json)`);
   for (const x of r.suppressedBy.slice(0, 10)) lines.push(`    hidden: ${x.count} × ${oneLine(x.reason).slice(0, 140)}`);
   for (const x of r.incomplete) lines.push(`  INCOMPLETE  ${x.tool}: ${oneLine(x.why).slice(0, 200)}`);
+  if (r.gateChanges) lines.push(`  CHECK  ${gateText(r)}`);
+  for (const x of r.warnings) lines.push(`  warning  ${x.tool} (additional): ${oneLine(x.why).slice(0, 200)}`);
+  for (const n of r.notes) lines.push(`  note: ${n}`);
   for (const t of r.toolRuns) lines.push(`  ${t.ran ? '✓' : '·'} ${t.tool.padEnd(12)} ${t.ran ? `${t.count} finding(s) in ${t.ms}ms${t.error ? ` ⚠ ${t.error}` : ''}` : t.reason}`);
   if (r.newFindings.length) {
     lines.push('');
@@ -180,6 +225,11 @@ export function toText(r) {
     if (ids.length) lines.push(`  REVIEW   ${ids.length} possible record ID(s) in ${fileCounts(ids).length} file(s): UUIDs in a field called "key", any of which may be a real key`);
     for (const p of r.newPackages.slice(0, 40)) lines.push(`  PACKAGE  ${p.package}@${p.version}  ${fmtCounts(p)}${fmtUse(p) ? ` (${fmtUse(p)})` : ''}  fix: ${fmtFix(p)}`);
     if (r.newPackages.length > 40) lines.push(`  …and ${r.newPackages.length - 40} more packages`);
+  }
+  if (r.backlog?.open) {
+    lines.push('', `  KNOWN    ${r.backlog.open} still open: ${fmtCounts(r.backlog)}.${backlogDetail(r.backlog)}`);
+    for (const x of r.backlog.overdueList.slice(0, 10)) lines.push(`  OVERDUE  ${x.severity.padEnd(8)} ${x.ruleId}  ${loc(x)}  due ${x.due}, ${x.owner || 'no owner'}`);
+    if (r.backlog.overdue > 10) lines.push(`  …and ${r.backlog.overdue - 10} more overdue`);
   }
   for (const d of r.deps) for (const fl of d.flags || []) lines.push(`  DEP      ${fl.kind} ${fl.package}@${fl.version}: ${fl.detail}`);
   if (r.blocking.length) lines.push(`\n${r.blocking.length} blocking finding(s) at threshold "${r.threshold}".`);

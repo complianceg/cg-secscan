@@ -18,13 +18,14 @@ export function version(bin) {
   return r.stdout.trim() || null;
 }
 
-export function scan({ root, bin, detect }) {
+export async function scan({ root, bin, detect, exec }) {
   const findings = [];
   const errors = [];
   for (const lock of detect.lockfiles.npm) {
     const dir = path.dirname(lock);
     // No user-controlled args; shell only so npm.cmd resolves on Windows.
-    const r = run(bin, ['audit', '--json', '--audit-level=info'], { cwd: dir, shell: IS_WIN });
+    const r = await exec(bin, ['audit', '--json', '--audit-level=info'], { cwd: dir, shell: IS_WIN });
+    if (r.error) { errors.push(`${relPosix(root, lock)}: ${r.error.message}`); continue; }
     const text = r.stdout.trim();
     const start = text.indexOf('{');
     if (start < 0) { errors.push(`${relPosix(root, lock)}: ${r.stderr.trim().slice(0, 200) || 'no output'}`); continue; }

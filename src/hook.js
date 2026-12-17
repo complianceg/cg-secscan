@@ -30,7 +30,7 @@ export function installHook(root) {
   const bin = toPosix(BIN);
   const script = `#!/bin/sh
 ${MARK}
-# Fast mode on staged files: Sighthound + gitleaks + lockfile diff. Blocks only on a new secret
+# Fast mode on staged files: gitleaks, plus osv-scanner when a lockfile is staged. Blocks only on a new secret
 # (or on failOn.hook from .cg-secscan.json). Bypass once with: git commit --no-verify
 ${chain}
 if command -v node >/dev/null 2>&1; then

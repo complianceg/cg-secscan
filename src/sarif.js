@@ -29,6 +29,7 @@ export function toSarif(findings, { toolVersions = {}, cgSecscanVersion = '0.0.0
           'cg-secscan/severity': f.severity,
           'cg-secscan/category': f.category,
           'cg-secscan/status': f.status,
+          ...(f.tracked ? { 'cg-secscan/tracked': f.tracked } : {}),
           ...(f.suppressedBy ? { 'cg-secscan/suppressedBy': f.suppressedBy } : {}),
           ...(f.cwe ? { cwe: f.cwe } : {}),
           ...f.extra,

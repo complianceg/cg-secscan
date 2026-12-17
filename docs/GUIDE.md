@@ -1,8 +1,8 @@
 # cg-secscan — what it is, and how to put it on a new application
 
 One security scan for any repository. It runs whichever scanners apply to the stack it
-finds, merges their output into a single finding list, hides what you have already
-accepted, and fails a build only on findings that are **new**. A Claude Code plugin adds
+finds, merges their output into a single finding list, separates what is new from what is
+already known, and fails a build only on findings that are **new**. A Claude Code plugin adds
 the part no scanner can do: reading the code around each finding to confirm or dismiss it,
 and checking your diff against security rules you wrote down in plain language.
 
@@ -22,16 +22,21 @@ Node 20 or later. No runtime dependencies. MIT.
 | Supply chain | built-in lockfile diff | new packages with install scripts, unusual registry hosts, git URLs, very fresh publishes |
 | Judgment | Claude Code plugin | confirms or dismisses each finding by reading code; checks your invariants |
 
-Scanner binaries are pinned by version **and SHA-256** in `tools.json` and verified before
+Semgrep, gitleaks and osv-scanner are **mandatory**: they run on every scan and decide the
+result. Sighthound, npm audit and pip-audit are **additional**: they run on full scans, for
+review only, and can neither fail a build nor hold it up.
+
+The downloaded binaries (gitleaks, osv-scanner) are pinned by version **and SHA-256** in `tools.json` and verified before
 install. They land in `~/.cg-secscan/bin`, or wherever `CG_SECSCAN_TOOLS_DIR` points.
 
 It runs in four places, and the threshold is different in each:
 
 | Where | Scope | Fails on |
 |---|---|---|
-| Pre-commit hook | staged files; fast scanners only, ~2 s | a new secret |
+| Pre-commit hook | staged files; gitleaks, and osv-scanner if a lockfile is staged | a new secret |
 | Local CLI | whole tree, every installed tool | nothing, unless you pass `--fail-on` |
-| CI workflow | whole tree, all tools, git history, registry metadata | new high/critical vs the committed baseline |
+| CI, pull request | changed files, mandatory scanners, 10 minutes at most | new high/critical vs the committed baseline, any unsettled secret, or a scanner that did not finish |
+| CI, nightly | whole tree and git history, all tools, 60 minutes at most | the same |
 | Claude Code `/cg-secscan` | all of the above, plus triage | your judgment |
 
 ---
@@ -126,7 +131,7 @@ npx --yes github:complianceg/cg-secscan init --hook
 `--hook` also installs the pre-commit hook, which blocks a commit that adds a secret and
 otherwise stays out of the way.
 
-Then read what the baseline accepted:
+Then read what the baseline recorded:
 
 ```bash
 npx --yes github:complianceg/cg-secscan scan --no-baseline
@@ -134,8 +139,18 @@ npx --yes github:complianceg/cg-secscan scan --no-baseline
 
 **Do this once, properly.** The baseline is not a verdict that the existing findings are
 fine — it is a line in the sand so the gate can talk about *new* work. Anything genuinely
-wrong in there is still wrong, and nothing will remind you again. Read the list, fix what
-is quick, and open tickets for the rest in priority order before you move on.
+wrong in there is still wrong: every report keeps counting it as known and still open, with a
+due date of 7 days for critical, 30 for high and 90 for medium. Read the list, fix what is
+quick, and give the rest an owner:
+
+```bash
+cg-secscan baseline list --severity critical
+cg-secscan baseline set --path "server/**" --owner payments-team
+```
+
+Secrets are different. Each one keeps failing every scan that reads it until you mark it
+`rotated` or `false-positive`, with a reason and who approved it. See "Keeping track of known
+findings" in the README for all the statuses.
 
 ---
 
@@ -150,8 +165,8 @@ GitHub-scoped: `contents: read` to check out the code, and `pull-requests: write
 one report comment. If you would rather it did not comment, drop that permission and pass
 `comment: false`.
 
-What a run does: installs Semgrep and pip-audit, builds Sighthound once and caches it,
-fetches the pinned binaries and verifies their hashes, scans, writes the report to the job
+What a run does: installs Semgrep (and for full scans pip-audit and Sighthound, built once
+and cached), fetches the pinned binaries and verifies their hashes, scans, writes the report to the job
 summary, updates a single PR comment in place rather than adding one per push, uploads
 `report.md` / `report.json` / `results.sarif` as an artifact, and fails the job only if
 something new landed at or above the threshold.
@@ -169,7 +184,7 @@ Supply-chain findings key on advisory, package, version and lockfile. Secrets ke
 of the value, never the value itself.
 
 ```bash
-cg-secscan baseline update     # accept the current state, after reviewing it
+cg-secscan baseline update     # full scan, then record what it found
 ```
 
 Commit the baseline with the change that justifies it, and say why in the commit message.
@@ -302,11 +317,10 @@ Collected from running this gate on an active codebase for three months.
   configured to ignore releases newer than N days, it cannot reach a fix published
   yesterday. Know which of the two is in force before you spend an hour on a failing
   upgrade command.
-- **A missing or failed scanner fails the build**, deliberately, and the report says INCOMPLETE.
-  Switch one off on purpose with `"adapters": { "sighthound": false }`, not by leaving it
-  uninstalled. `"failOnToolError": false` overrides that per repository while an upstream bug is
-  open: a flag to remove, not to leave. One known case: Sighthound 1.0 panics on
-  Linux in repositories with a nested `.gitignore`; Windows is unaffected.
+- **A mandatory scanner that is missing, fails or runs out of time fails the build**,
+  deliberately, and the report says INCOMPLETE. No setting in the repository changes that. An
+  additional scanner with the same problem is only a warning. One known case: Sighthound 1.0
+  panics on Linux in repositories with a nested `.gitignore`; Windows is unaffected.
 - **A `pyproject.toml` with no lockfile is reported as a gap, not a pass.** Python supply
   chain needs `uv.lock`, `poetry.lock`, or pinned requirements.
 - **Sighthound severities are already adjusted.** A finding with no taint source is a
@@ -318,10 +332,11 @@ Collected from running this gate on an active codebase for three months.
 ## 12. Commands
 
 ```
-cg-secscan scan [path] [--ci|--hook] [--scope full|changed] [--base ref] [--only a,b] [--fail-on sev]
+cg-secscan scan [path] [--ci|--hook] [--scope full|changed] [--base ref] [--additional] [--only a,b] [--skip a,b]
+             [--time-limit min] [--fail-on sev]
              [--no-baseline] [--format text|md|json|sarif] [--out dir]
 cg-secscan init [path] [--hook]
-cg-secscan baseline update|show
+cg-secscan baseline update|show|list|set
 cg-secscan deps [--since ref]
 cg-secscan tools status|install [name...]
 cg-secscan hook install|uninstall
@@ -331,9 +346,8 @@ cg-secscan detect [path]
 Adapters, for `--only`: `sighthound` `semgrep` `npm-audit` `osv-scanner` `pip-audit`
 `gitleaks`.
 
-Locally, Sighthound needs a Rust build and Semgrep needs working pip; both are optional
-locally and always on in CI, so a developer machine without them still gets secrets,
-supply chain and the lockfile diff. `cg-secscan tools status` says what is installed.
+Locally, Sighthound needs a Rust build and Semgrep needs working pip. A developer machine
+without Semgrep still gets secrets, supply chain and the lockfile diff, marked INCOMPLETE. `cg-secscan tools status` says what is installed.
 
 ---
 
@@ -359,7 +373,7 @@ ones have turned up next to, not instead of, the noise.
 ## 14. Adding a scanner
 
 One file in `src/adapters/` exporting `name`, `category`, `applies(detect)`, `available()`,
-`version(bin)`, `scan({ root, bin, config, detect, mode })`, and a pure `parse()` the tests
+`version(bin)`, `scan({ root, bin, config, detect, mode, exec })`, and a pure `parse()` the tests
 can drive from a saved sample in `tests/samples/`. Pin the binary in `tools.json` with its
 SHA-256. Register it in `src/adapters/index.js`. The existing six are the worked examples.
 

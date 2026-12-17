@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import fs from 'node:fs';
 import path from 'node:path';
-import { gitRoot, writeJson, exists, readJson } from '../src/util.js';
+import { gitRoot, writeJson, exists, readJson, matchesAny } from '../src/util.js';
 import { CONFIG_FILE, STATE_DIR, INVARIANTS_FILE, BASELINE_FILE, DEFAULTS, loadConfig } from '../src/config.js';
 import { detectRepo, summarizeDetection } from '../src/detect.js';
 import { selectAdapters } from '../src/adapters/index.js';
@@ -9,7 +9,7 @@ import { suggestedSemgrep } from '../src/adapters/semgrep.js';
 import { runScan, CG_SECSCAN_VERSION } from '../src/scan.js';
 import { toMarkdown, toText, toSuppressedList } from '../src/report.js';
 import { toSarif } from '../src/sarif.js';
-import { loadBaseline, saveBaseline, buildBaseline } from '../src/baseline.js';
+import { loadBaseline, saveBaseline, buildBaseline, setEntries, standing } from '../src/baseline.js';
 import { installTool, toolStatus, toolsDir, MANIFEST } from '../src/tools.js';
 import { installHook, uninstallHook } from '../src/hook.js';
 import { npmLockDiff } from '../src/deps.js';
@@ -19,31 +19,49 @@ const HELP = `cg-secscan ${CG_SECSCAN_VERSION} — SAST + secrets + supply chain
 Usage:
   cg-secscan scan [path] [options]      run a scan (default command)
   cg-secscan init [path] [--hook]       write ${CONFIG_FILE}, ${INVARIANTS_FILE}, scan, write baseline
-  cg-secscan baseline update [path]     accept current findings as the baseline
+  cg-secscan baseline update [path]     full scan, then record what it found as known
   cg-secscan baseline show [path]       print baseline summary
+  cg-secscan baseline list [filters]    list known findings with id, owner and due date
+  cg-secscan baseline set [filters] [changes]   give findings an owner, a due date or another status
   cg-secscan deps [path] [--since ref]  lockfile diff (added/changed/removed, install scripts, odd hosts)
   cg-secscan tools [status|install [name…]]
   cg-secscan hook [install|uninstall] [path]
   cg-secscan detect [path]              what the repo looks like and which adapters would run
 
 Scan options:
+  Mandatory on every scan: semgrep, gitleaks, osv-scanner. They decide the result, and the scan is
+  INCOMPLETE without them. Additional, for review only: sighthound, npm-audit, pip-audit.
+
   --ci                 CI mode: thresholds from failOn.ci (default high), gitleaks history, registry metadata
   --hook               pre-commit mode: staged files only, fast tools, fails on a new secret
   --scope full|changed   the whole repo (default), or only files changed on this branch
   --base <ref>         what --scope changed compares with (default: the PR's target branch, or origin's default branch)
   --changed[=<ref>]    short for --scope changed --base <ref>; without a ref, staged files only
-  --only a,b           run only these adapters (sighthound, semgrep, npm-audit, osv-scanner, pip-audit, gitleaks)
-  --skip a,b           leave these adapters out on purpose (otherwise a missing one fails --ci)
+  --additional         run the additional scanners on changed files too (a full scan always does)
+  --only a,b           run only these scanners; leaving out a mandatory one makes the scan INCOMPLETE
+  --skip a,b           leave these scanners out; same rule
+  --time-limit <min>   stop scanners still running after this long (default: 10 changed, 60 full)
   --fail-on <sev>      override threshold: critical|high|medium|low|info|none
   --no-baseline        report everything as new
   --format md|text|json|sarif   stdout format (default: text locally, md in --ci)
   --out <dir>          also write report.md, suppressed.md, report.json, results.sarif into <dir>
   --quiet              suppress progress on stderr
-  --update-baseline    after the scan, write the baseline (same as baseline update)
+  --update-baseline    after the scan, write the baseline (like baseline update)
+
+Baseline filters, combined with "and":
+  --id a,b   --tool <name>   --rule <id>   --path <glob>   --severity <sev>
+  --overdue  --unowned       --with-status <status>
+Baseline changes:
+  --owner <who>   --due <YYYY-MM-DD>   --reason <text>   --approved-by <who>
+  --status open|accepted|false-positive|rotated   anything but open needs --reason and --approved-by
 
 Environment:
   CG_SECSCAN_TOOLS_DIR    where downloaded binaries live (default ~/.cg-secscan/bin)
 `;
+
+const FILTER_FLAGS = ['id', 'tool', 'rule', 'path', 'severity', 'with-status'];
+const CHANGE_FLAGS = ['status', 'owner', 'due', 'reason', 'approved-by'];
+const VALUE_FLAGS = ['only', 'skip', 'scope', 'base', 'fail-on', 'format', 'out', 'since', 'time-limit', ...FILTER_FLAGS, ...CHANGE_FLAGS];
 
 function parseArgs(argv) {
   const args = { _: [], flags: {} };
@@ -53,7 +71,7 @@ function parseArgs(argv) {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       if (eq > 0) args.flags[a.slice(2, eq)] = a.slice(eq + 1);
-      else if (['only', 'skip', 'scope', 'base', 'fail-on', 'format', 'out', 'since', 'changed'].includes(a.slice(2)) && argv[i + 1] && !argv[i + 1].startsWith('--') && a.slice(2) !== 'changed') args.flags[a.slice(2)] = argv[++i];
+      else if (VALUE_FLAGS.includes(a.slice(2)) && argv[i + 1] && !argv[i + 1].startsWith('--')) args.flags[a.slice(2)] = argv[++i];
       else args.flags[a.slice(2)] = true;
     } else args._.push(a);
   }
@@ -97,19 +115,33 @@ async function cmdScan(args, log) {
   const list = (v) => (v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : null);
   const only = list(args.flags.only);
   const skip = list(args.flags.skip);
+  if (args.flags['update-baseline'] && scope !== 'full') throw new Error('--update-baseline needs a full scan: a partial one would drop every finding it did not look at');
   const r = await runScan(root, {
-    mode, only, skip, scope, base, useBaseline: !args.flags['no-baseline'], failOn: args.flags['fail-on'] || null, log,
+    mode, only, skip, scope, base, additional: !!args.flags.additional, history: args.flags['update-baseline'] ? true : null,
+    timeLimit: args.flags['time-limit'] === undefined ? null : Number(args.flags['time-limit']),
+    useBaseline: !args.flags['no-baseline'], failOn: args.flags['fail-on'] || null, log,
   });
   const format = args.flags.format || (mode === 'ci' ? 'md' : 'text');
   emit(r, format);
   if (args.flags.out) writeOutputs(r, path.resolve(args.flags.out), log);
   if (args.flags['update-baseline']) {
-    if (scope !== 'full') throw new Error('--update-baseline needs a full scan: a partial one would drop every finding it did not look at');
-    const prev = loadBaseline(root);
-    saveBaseline(root, buildBaseline(root, r.findings, r.toolVersions, prev));
-    log(`[cg-secscan] baseline written: ${path.join(root, BASELINE_FILE)}`);
+    writeBaseline(root, r, log);
   }
   return r.ok ? 0 : 1;
+}
+
+/** Record what a full scan found. Says what the baseline does not cover, and which secrets it cannot settle. */
+function writeBaseline(root, r, log) {
+  const b = buildBaseline(root, r.findings, r.toolVersions, loadBaseline(root), { dueDays: r.config.dueDays, unchecked: r.unchecked });
+  saveBaseline(root, b);
+  const entries = Object.values(b.findings);
+  log(`[cg-secscan] baseline written: ${entries.length} known finding(s) in ${BASELINE_FILE}. Known is not fixed: see \`cg-secscan baseline list\``);
+  for (const x of r.incomplete) log(`[cg-secscan] WARNING: not covered by this baseline: ${x.tool} (${String(x.why).slice(0, 200)})`);
+  if (r.unchecked.length) log(`[cg-secscan] ${r.unchecked.length} older entries could not be checked in this scan and were kept`);
+  const secrets = r.findings.filter((f) => f.category === 'secrets' && f.status !== 'suppressed' && !f.extra.possibleRecordId && !f.extra.gitignored
+    && ['open', undefined].includes(b.findings[f.fingerprint]?.status)).length;
+  if (secrets) log(`[cg-secscan] ${secrets} secret(s) still fail a CI scan that reads them, until marked rotated or false-positive with \`cg-secscan baseline set\``);
+  return b;
 }
 
 function emit(r, format) {
@@ -149,10 +181,9 @@ async function cmdInit(args, log) {
   for (const row of selectAdapters(loadConfig(root), detect)) {
     log(`[cg-secscan] ${row.enabled ? 'will run ' : 'skipping '} ${row.name.padEnd(12)} ${row.enabled ? row.version || '' : row.reason}`);
   }
-  const r = await runScan(root, { mode: 'local', useBaseline: false, log });
+  const r = await runScan(root, { mode: 'local', useBaseline: false, history: true, log });
   console.log(toText(r));
-  saveBaseline(root, buildBaseline(root, r.findings, r.toolVersions, null));
-  log(`[cg-secscan] baseline written with ${r.findings.filter((f) => f.status !== 'suppressed').length} finding(s): ${BASELINE_FILE}`);
+  writeBaseline(root, r, log);
   log('[cg-secscan] review them with: cg-secscan scan --no-baseline --format md');
   if (args.flags.hook) { const h = installHook(root); log(`[cg-secscan] hook ${h.action}: ${h.file}`); }
   log(`[cg-secscan] commit ${CONFIG_FILE} and ${STATE_DIR}/ to share the baseline with CI.`);
@@ -160,23 +191,65 @@ async function cmdInit(args, log) {
 }
 
 async function cmdBaseline(args, log) {
-  const sub = args._[0] === 'update' || args._[0] === 'show' ? args._.shift() : 'show';
+  const sub = ['update', 'show', 'list', 'set'].includes(args._[0]) ? args._.shift() : 'show';
   const root = resolveRoot(args._[0]);
   if (sub === 'update') {
-    const r = await runScan(root, { mode: 'local', useBaseline: false, log });
-    const prev = loadBaseline(root);
-    const b = buildBaseline(root, r.findings, r.toolVersions, prev);
-    saveBaseline(root, b);
+    const r = await runScan(root, { mode: 'local', useBaseline: false, history: true, log });
+    const b = writeBaseline(root, r, log);
     console.log(`baseline updated: ${Object.keys(b.findings).length} finding(s) at ${b.commit?.slice(0, 8) || 'no commit'}`);
     return 0;
   }
   const b = loadBaseline(root);
   if (!b.updatedAt) { console.log('no baseline'); return 0; }
+  const dueDays = loadConfig(root).dueDays;
+  if (sub === 'list' || sub === 'set') {
+    const picked = pickEntries(b, args.flags, dueDays);
+    if (sub === 'list') { for (const [fp, e] of picked) console.log(entryLine(fp, e, dueDays)); console.log(`${picked.length} finding(s)`); return 0; }
+    const change = {};
+    for (const k of CHANGE_FLAGS) {
+      if (args.flags[k] === undefined) continue;
+      if (args.flags[k] === true) throw new Error(`--${k} needs a value`);
+      change[k === 'approved-by' ? 'approvedBy' : k] = args.flags[k];
+    }
+    if (!Object.keys(change).length) throw new Error(`nothing to change: give ${CHANGE_FLAGS.map((k) => `--${k}`).join(', ')}`);
+    if (!FILTER_FLAGS.concat('overdue', 'unowned').some((k) => args.flags[k])) throw new Error('say which findings: --id, --tool, --rule, --path, --severity, --overdue, --unowned or --with-status');
+    if (!picked.length) { console.error('no known finding matches'); return 1; }
+    const n = setEntries(b, picked.map(([fp]) => fp), change);
+    saveBaseline(root, b);
+    for (const [fp] of picked.slice(0, 20)) console.log(entryLine(fp, b.findings[fp], dueDays));
+    console.log(`${n} finding(s) updated`);
+    return 0;
+  }
   const by = {};
   for (const f of Object.values(b.findings)) by[`${f.tool} ${f.severity}`] = (by[`${f.tool} ${f.severity}`] || 0) + 1;
   console.log(`baseline: ${Object.keys(b.findings).length} finding(s), updated ${b.updatedAt}, commit ${b.commit || '-'}`);
   for (const [k, n] of Object.entries(by).sort()) console.log(`  ${n.toString().padStart(4)}  ${k}`);
   return 0;
+}
+
+function pickEntries(b, flags, dueDays) {
+  for (const k of FILTER_FLAGS) if (flags[k] === true) throw new Error(`--${k} needs a value`);
+  const ids = flags.id?.split(',').map((s) => s.trim()).filter(Boolean);
+  for (const id of ids || []) {
+    const n = Object.keys(b.findings).filter((fp) => fp.startsWith(id)).length;
+    if (n !== 1) throw new Error(n ? `id ${id} matches ${n} findings: give more of it` : `no known finding with id ${id}`);
+  }
+  return Object.entries(b.findings).filter(([fp, e]) => {
+    const s = standing(e, { dueDays });
+    return (!ids || ids.some((id) => fp.startsWith(id)))
+      && (!flags.tool || e.tool === flags.tool)
+      && (!flags.rule || e.ruleId === flags.rule || e.ruleId.endsWith(`/${flags.rule}`))
+      && (!flags.path || (!!e.file && matchesAny(e.file, [flags.path])))
+      && (!flags.severity || e.severity === flags.severity)
+      && (!flags['with-status'] || s.status === flags['with-status'])
+      && (!flags.overdue || s.overdue)
+      && (!flags.unowned || !s.owner);
+  });
+}
+
+function entryLine(fp, e, dueDays) {
+  const s = standing(e, { dueDays });
+  return `${fp.slice(0, 12)}  ${e.severity.padEnd(8)} ${s.status.padEnd(14)} ${(s.due || '-').padEnd(10)}${s.overdue ? ' OVERDUE' : ''}  ${s.owner || 'no owner'}  ${e.ruleId}  ${e.file || ''}${e.line ? `:${e.line}` : ''}${s.problem ? `  (counted as open: ${s.problem})` : ''}`;
 }
 
 function cmdDeps(args) {

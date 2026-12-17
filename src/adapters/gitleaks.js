@@ -1,12 +1,13 @@
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { run, relPosix, sha256, gitShow } from '../util.js';
+import { tempDir } from '../exec.js';
 import { resolveTool } from '../tools.js';
 import { looksLikeRecordId } from '../identifiers.js';
 
 export const name = 'gitleaks';
 export const category = 'secrets';
+export const mandatory = true;
 
 export function applies() { return true; }
 
@@ -26,30 +27,32 @@ export function version(bin) {
  * are scanned. History alone is not enough: gitleaks' git mode reads diffs and can miss a secret
  * that is sitting in the tree today.
  */
-export function scan({ root, repoRoot = root, scope, bin, config, mode, detect }) {
+export async function scan({ root, repoRoot = root, scope, bin, config, mode, detect, exec, history = null }) {
   const readText = fileReader(root, repoRoot);
   if (mode === 'hook' && detect.hasGit) {
-    const r = leaks(repoRoot, bin, ['git', '--pre-commit', '--staged']);
+    const r = await leaks(exec, repoRoot, bin, ['git', '--pre-commit', '--staged']);
     return { findings: parse(r.rows, repoRoot, { readText }), error: r.error };
   }
-  const tree = leaks(root, bin, ['dir']);
+  const tree = await leaks(exec, root, bin, ['dir']);
   const findings = parse(tree.rows, root, { readText });
   const errors = [tree.error];
-  const wantHistory = mode === 'ci' ? config.gitleaks?.history?.ci : config.gitleaks?.history?.local;
+  const wantHistory = history ?? (mode === 'ci' ? config.gitleaks?.history?.ci : config.gitleaks?.history?.local);
   const range = scope?.from ? [`--log-opts=${scope.from}..HEAD`] : [];
   if (detect.hasGit && (range.length || (wantHistory && scope?.kind !== 'staged'))) {
-    const past = leaks(repoRoot, bin, ['git', ...range]);
+    const past = await leaks(exec, repoRoot, bin, ['git', ...range]);
     errors.push(past.error);
     findings.push(...historyOnly(parse(past.rows, repoRoot, { readText }), findings));
   }
-  return { findings, error: errors.filter(Boolean).join('; ') || undefined };
+  // a secret that only lives in history can only be called gone after reading all of it
+  const allHistory = detect.hasGit && !range.length && !!wantHistory;
+  return { findings, allHistory, error: errors.filter(Boolean).join('; ') || undefined };
 }
 
-function leaks(root, bin, command) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-secscan-gitleaks-'));
+async function leaks(exec, root, bin, command) {
+  const { dir, remove } = tempDir('cg-secscan-gitleaks-');
   const report = path.join(dir, 'report.json'); // holds raw secrets: private dir, always removed
   try {
-    const r = run(bin, [...command, '--report-format', 'json', '--report-path', report, '--exit-code', '0', '--no-banner', '--no-color', '.'], { cwd: root });
+    const r = await exec(bin, [...command, '--report-format', 'json', '--report-path', report, '--exit-code', '0', '--no-banner', '--no-color', '.'], { cwd: root });
     if (r.error) return { rows: [], error: r.error.message };
     const failed = r.status !== 0 ? r.stderr.trim().slice(0, 300) || `exit ${r.status}` : undefined;
     if (!fs.existsSync(report)) return { rows: [], error: failed || 'no report written' };
@@ -57,7 +60,7 @@ function leaks(root, bin, command) {
   } catch (e) {
     return { rows: [], error: `bad report: ${e.message}` };
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { remove(); } catch { /* a stopped gitleaks can still hold it: removed at exit */ }
   }
 }
 

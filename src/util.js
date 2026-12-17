@@ -143,14 +143,14 @@ export function gitShow(root, ref, file) {
   return r.status === 0 ? r.stdout : null;
 }
 
-/** Subset of `files` (relative to root) that .gitignore rules ignore. */
+/** Subset of `files` (relative to root) that git ignores. A file that is committed anyway is not one of them. */
 export function gitIgnored(root, files) {
   const out = new Set();
   if (!files.length) return out;
   const repo = gitRoot(root);
   if (!repo) return out;
   const repoRel = files.map((f) => relPosix(repo, path.join(root, f)));
-  const r = run('git', ['check-ignore', '--stdin', '-z', '--no-index'], { cwd: repo, input: repoRel.join('\u0000') + '\u0000' });
+  const r = run('git', ['check-ignore', '--stdin', '-z'], { cwd: repo, input: repoRel.join('\u0000') + '\u0000' });
   if (r.status !== 0 && r.status !== 1) return out; // 1 = none ignored
   const hits = new Set(r.stdout.split('\u0000').filter(Boolean));
   files.forEach((f, i) => { if (hits.has(repoRel[i])) out.add(f); });

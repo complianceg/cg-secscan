@@ -23,6 +23,10 @@ on:
         type: choice
         options: [changed, full]
         default: changed
+      additional:
+        description: Also run the additional scanners (a full scan always does)
+        type: boolean
+        default: false
 
 jobs:
   cg-secscan:
@@ -38,11 +42,11 @@ jobs:
       cg-secscan-token: ${{ secrets.CG_SECSCAN_TOKEN }}
     with:
       scope: ${{ github.event_name == 'schedule' && 'full' || inputs.scope || 'changed' }}
+      additional: ${{ inputs.additional || false }}
     # Optional inputs, all defaulted -- add under `with:` only if you need them:
     #   fail-on: high          # critical|high|medium|low|info|none  (default: .cg-secscan.json ci threshold)
-    #   only: gitleaks,osv-scanner
-    #   semgrep: true
-    #   pip-audit: true
-    #   sighthound: true
+    #   time-limit: 10         # minutes; default 10 for changed files, 60 for a full scan
+    #   pip-audit: true        # additional scanner, full scans only
+    #   sighthound: true       # additional scanner, full scans only
     #   comment: true
     #   working-directory: .   # scan a subdirectory of a monorepo

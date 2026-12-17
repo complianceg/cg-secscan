@@ -85,7 +85,10 @@ test('cli: init writes config + baseline in a temp git repo, then a rescan is cl
   const again = cgSecscan(['scan', '--format', 'json', '--quiet'], dir);
   assert.equal(again.status, 0);
   const j = JSON.parse(again.stdout);
-  assert.equal(j.counts.new, 0, 'everything is baselined');
+  assert.deepEqual(j.newFindings.map((f) => f.category), ['secrets'], 'everything is known, but an open secret still counts');
+  assert.ok(j.backlog.open > 0);
+  assert.equal(cgSecscan(['baseline', 'set', '--tool', 'gitleaks', '--status', 'rotated', '--reason', 'synthetic', '--approved-by', 't'], dir).status, 0);
+  assert.equal(JSON.parse(cgSecscan(['scan', '--only', 'gitleaks', '--format', 'json', '--quiet'], dir).stdout).counts.new, 0);
   // a newly staged secret is blocked in hook mode
   // cg-secscan-ignore: slack-bot-token synthetic value assembled at runtime for the hook test
   fs.writeFileSync(path.join(dir, 'leak.js'), "export const T = 'xoxb-123456789012-1234567890123-" + rand(24) + "';\n");

@@ -6,8 +6,10 @@ description: Run a full security scan of the current repo (SAST via Sighthound a
 # cg-secscan
 
 cg-secscan is a repo-agnostic CLI that runs whichever scanners apply, merges everything into
-one fingerprinted finding list, hides what the committed baseline already accepted, and
-fails on new findings above a threshold. You add the two things no scanner can do: read
+one fingerprinted finding list, separates what the committed baseline already knows, and fails
+on new findings above a threshold. Semgrep, gitleaks and osv-scanner are mandatory and decide
+the result; Sighthound, npm audit and pip-audit are additional and only run on full scans or
+with `--additional`. You add the two things no scanner can do: read
 the code around each new finding to confirm or dismiss it, and check the diff against
 the plain-language invariants in `.cg-secscan/invariants.md`.
 
@@ -25,7 +27,8 @@ $CG_SECSCAN deps                               # lockfile diff since the baselin
 
 If the repo has no `.cg-secscan.json`, run `$CG_SECSCAN init` first (it detects the stack,
 writes config, an invariants stub, and a baseline from the current state). Tell the user
-the baseline accepted N existing findings and that they should review them once.
+the baseline recorded N existing findings, that those are known but not fixed, and that secrets
+keep failing CI until they are marked `rotated` or `false-positive`.
 
 Exit code 1 means new findings met the threshold. That is information, not an error.
 
@@ -62,8 +65,11 @@ the part that catches tenant-scoping bugs and missing signature checks that no s
 3. **Invariant violations**, if any, with the rule quoted.
 4. **Dependency changes** since baseline that carry a flag (install script, unusual
    registry host, git URL, published under 7 days ago).
-5. **Dismissed** findings as a short list with the reason each, so the user can spot-check.
-6. Whether to run `cg-secscan baseline update` (only after the user has seen the confirmed list).
+5. **Known and still open**: the count in `backlog`, how many are overdue and how many have no
+   owner. Never describe these as resolved. If `gateChanges` is set, say what the branch changed.
+   If `incomplete` is not empty, say so first: the scan proves nothing about what did not run.
+6. **Dismissed** findings as a short list with the reason each, so the user can spot-check.
+7. Whether to run `cg-secscan baseline update` (only after the user has seen the confirmed list).
 
 Do not paste raw scanner output. Do not include secret values, redacted or not.
 
@@ -78,11 +84,13 @@ for a confirmed false positive, with a reason a reviewer can verify.
 - Inline: `cg-secscan-ignore[: <rule-id>] <reason>` in a comment on the line or the line above.
 - Config: `suppress: [{ rule, path, reason, expires }]` in `.cg-secscan.json`. Prefer an
   `expires` date for accepted risk so it comes back for review.
+- For a finding already in the baseline: `cg-secscan baseline set --id <id> --status accepted|false-positive|rotated
+  --reason "..." --approved-by <who>`. The user decides and approves, never you.
 
 ## Modes and thresholds
 
 - Local: reports, never fails, unless `--fail-on` is given.
-- Commit hook (`cg-secscan hook install`): staged files, Sighthound + gitleaks + lockfile
-  diff, about two seconds, blocks only on a new secret.
+- Commit hook (`cg-secscan hook install`): staged files, gitleaks, and osv-scanner when a
+  lockfile is staged. Blocks only on a new secret.
 - CI (`--ci`): full history for gitleaks, registry metadata for new packages, fails on
-  new high/critical against the committed baseline. Semgrep runs here on Linux.
+  new high/critical against the committed baseline, or when a mandatory scanner did not finish.
