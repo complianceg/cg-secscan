@@ -80,11 +80,21 @@ jobs:
         with:
           fetch-depth: 0        # full history for gitleaks and for --changed diffs
 
+      # an empty ref would quietly check out main, which can be another version of the scanner
+      - name: find this workflow's own version
+        id: self
+        env:
+          REF: ${{ inputs.cg-secscan-ref || job.workflow_sha }}
+        run: |
+          [ -n "$REF" ] || { echo "::error::cannot tell which version of cg-secscan to run: pass cg-secscan-ref"; exit 1; }
+          echo "cg-secscan ref: $REF"
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
       - name: checkout cg-secscan
         uses: actions/checkout@v4
         with:
           repository: complianceg/cg-secscan
-          ref: ${{ inputs.cg-secscan-ref || github.job_workflow_sha }}
+          ref: ${{ steps.self.outputs.ref }}
           path: .cg-secscan-tool
           token: ${{ secrets.cg-secscan-token || github.token }}
 

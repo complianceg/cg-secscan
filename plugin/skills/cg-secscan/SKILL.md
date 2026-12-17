@@ -16,17 +16,23 @@ the plain-language invariants in `.cg-secscan/invariants.md`.
 ## Run it
 
 ```bash
-# where the CLI lives; CG_SECSCAN_HOME is set by the plugin install, otherwise use npx
+# CG_SECSCAN_HOME points at a checkout of cg-secscan if the user has set it; otherwise npx fetches it from GitHub.
+# Variables do not survive between commands: repeat these two lines in each one.
 CG_SECSCAN="${CG_SECSCAN_HOME:+node $CG_SECSCAN_HOME/bin/cg-secscan.js}"; CG_SECSCAN="${CG_SECSCAN:-npx --yes github:complianceg/cg-secscan}"
 
+OUT="$(git rev-parse --absolute-git-dir)/cg-secscan-report"   # inside .git: never committed, never scanned
+
 $CG_SECSCAN tools status                       # what is installed; `tools install` fetches pinned osv-scanner + gitleaks
-$CG_SECSCAN scan --format json --out "$CLAUDE_SCRATCHPAD/cg-secscan" > "$CLAUDE_SCRATCHPAD/cg-secscan/scan.json"
-$CG_SECSCAN scan --scope changed --base origin/main   # only files changed on this branch
+$CG_SECSCAN scan --quiet --out "$OUT"           # full scan; then read $OUT/report.json
+$CG_SECSCAN scan --quiet --out "$OUT" --scope changed --base origin/main   # only files changed on this branch
 $CG_SECSCAN deps                               # lockfile diff since the baseline commit
 ```
 
-If the repo has no `.cg-secscan.json`, run `$CG_SECSCAN init` first (it detects the stack,
-writes config, an invariants stub, and a baseline from the current state). Tell the user
+A full scan of a large repo takes minutes, so give the command a long timeout or run it in the background.
+
+Only if the repo has no `.cg-secscan/baseline.json`, run `$CG_SECSCAN init` first, on the main branch (it
+detects the stack, writes config, an invariants stub, and a baseline from the current state). Never run it on a
+feature branch or when a baseline exists: the new findings would be recorded as known. Tell the user
 the baseline recorded N existing findings, that those are known but not fixed, and that secrets
 keep failing CI until they are marked `rotated` or `false-positive`.
 
