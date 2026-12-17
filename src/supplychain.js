@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { yarnUsage } from './yarnlock.js';
+import { SEVERITY_ORDER, cmpVer } from './util.js';
 
 /**
  * Merge supply-chain findings that describe the same advisory on the same package from
@@ -53,6 +55,15 @@ export function dedupeSupplyChain(findings, root) {
 
   for (const f of out) {
     if (f.category !== 'supply-chain' || !f.file || !f.extra?.package) continue;
+    if (path.basename(f.file) === 'yarn.lock') {
+      const use = yarnUse(root, f, devIndex);
+      if (use) {
+        f.extra.direct = use.direct;
+        f.extra.dev = use.dev;
+        if (use.dev) f.message += ' (dev)';
+      }
+      continue;
+    }
     const dev = isDev(root, f.file, f.extra.package, f.extra.version, devIndex);
     if (dev !== null) {
       f.extra.dev = dev;
@@ -104,4 +115,47 @@ function isDev(root, lockRel, name, version, index) {
   if (!m.size) return null;
   if (version && m.has(`${name}@${version}`)) return m.get(`${name}@${version}`);
   return m.has(name) ? m.get(name) : null;
+}
+
+function yarnUse(root, f, index) {
+  if (!index.has(f.file)) {
+    let usage = new Map();
+    try { usage = yarnUsage(path.join(root, f.file)); } catch { /* unreadable lockfile: leave unknown */ }
+    index.set(f.file, usage);
+  }
+  return index.get(f.file).get(`${f.extra.package}@${f.extra.version}`);
+}
+
+/**
+ * One row per installed package version: the unit people act on, since one upgrade usually
+ * clears many advisories. `upgradeTo` is the highest fixed version among them; `unfixed` counts
+ * the advisories that list no fix. Worst package first.
+ */
+export function groupByPackage(findings) {
+  const groups = new Map();
+  for (const f of findings) {
+    if (f.category !== 'supply-chain' || !f.extra?.package) continue;
+    const key = `${f.file}|${f.extra.package}|${f.extra.version}`;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        package: f.extra.package, version: f.extra.version, file: f.file, ecosystem: f.extra.ecosystem || null,
+        direct: f.extra.direct ?? null, dev: f.extra.dev ?? null,
+        total: 0, bySeverity: {}, upgradeTo: null, unfixed: 0, advisories: [],
+      });
+    }
+    const g = groups.get(key);
+    g.total++;
+    g.bySeverity[f.severity] = (g.bySeverity[f.severity] || 0) + 1;
+    g.advisories.push(f.ruleId.split('/').pop());
+    if (!f.extra.fixedIn) g.unfixed++;
+    else if (!g.upgradeTo || cmpVer(f.extra.fixedIn, g.upgradeTo) > 0) g.upgradeTo = f.extra.fixedIn;
+  }
+  const levels = Object.keys(SEVERITY_ORDER).filter((s) => s !== 'none');
+  return [...groups.values()].sort((a, b) => {
+    for (const s of levels) {
+      const d = (b.bySeverity[s] || 0) - (a.bySeverity[s] || 0);
+      if (d) return d;
+    }
+    return a.package.localeCompare(b.package);
+  });
 }

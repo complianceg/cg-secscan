@@ -42,7 +42,7 @@ It runs in four places, and the threshold is different in each:
 bin/ src/          the tool: CLI and the six scanner adapters
 .github/workflows/ the reusable CI workflow other repos call
 plugin/            the Claude Code plugin (/cg-secscan and its triage agent)
-tests/             24 tests
+tests/             the tests, and tests/planted: known problems the tool must catch
 docs/security.yml  the one CI file you add by hand; drop it in .github/workflows/
 docs/GUIDE.md      this file
 ```
@@ -200,6 +200,19 @@ In `.cg-secscan.json`, for a pattern or a whole path:
 }] }
 ```
 
+The first lines of every report say how many findings are hidden and by which suppression, and
+`suppressed.md` lists each one. Nothing is ever hidden without an entry you wrote.
+
+gitleaks reports any UUID in a field called `key` as an API key. If your code uses `key` for
+internal record ids, the report groups them as "possible record IDs, need review", but they still
+count. Once you have checked a file, suppress it by path and say so:
+
+```json
+{ "suppress": [{ "rule": "generic-api-key", "path": "src/seed/roles.ts", "reason": "role record ids, checked; no service accepts them" }] }
+```
+
+That also hides a real key added to the same file later, so keep the path narrow.
+
 Two rules of hygiene, both learned the hard way:
 
 1. **A reason that names the control is the only acceptable reason.** "False positive" tells
@@ -289,9 +302,10 @@ Collected from running this gate on an active codebase for three months.
   configured to ignore releases newer than N days, it cannot reach a fix published
   yesterday. Know which of the two is in force before you spend an hour on a failing
   upgrade command.
-- **A scanner that crashes fails the build**, deliberately, so a broken tool never passes as
-  a clean one. `"failOnToolError": false` overrides that per repository while an upstream
-  bug is open — a flag to remove, not to leave. One known case: Sighthound 1.0 panics on
+- **A missing or failed scanner fails the build**, deliberately, and the report says INCOMPLETE.
+  Switch one off on purpose with `"adapters": { "sighthound": false }`, not by leaving it
+  uninstalled. `"failOnToolError": false` overrides that per repository while an upstream bug is
+  open: a flag to remove, not to leave. One known case: Sighthound 1.0 panics on
   Linux in repositories with a nested `.gitignore`; Windows is unaffected.
 - **A `pyproject.toml` with no lockfile is reported as a gap, not a pass.** Python supply
   chain needs `uv.lock`, `poetry.lock`, or pinned requirements.
@@ -304,7 +318,7 @@ Collected from running this gate on an active codebase for three months.
 ## 12. Commands
 
 ```
-cg-secscan scan [path] [--ci|--hook] [--changed[=ref]] [--only a,b] [--fail-on sev]
+cg-secscan scan [path] [--ci|--hook] [--scope full|changed] [--base ref] [--only a,b] [--fail-on sev]
              [--no-baseline] [--format text|md|json|sarif] [--out dir]
 cg-secscan init [path] [--hook]
 cg-secscan baseline update|show

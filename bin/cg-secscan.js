@@ -5,8 +5,9 @@ import { gitRoot, writeJson, exists, readJson } from '../src/util.js';
 import { CONFIG_FILE, STATE_DIR, INVARIANTS_FILE, BASELINE_FILE, DEFAULTS, loadConfig } from '../src/config.js';
 import { detectRepo, summarizeDetection } from '../src/detect.js';
 import { selectAdapters } from '../src/adapters/index.js';
+import { suggestedSemgrep } from '../src/adapters/semgrep.js';
 import { runScan, CG_SECSCAN_VERSION } from '../src/scan.js';
-import { toMarkdown, toText } from '../src/report.js';
+import { toMarkdown, toText, toSuppressedList } from '../src/report.js';
 import { toSarif } from '../src/sarif.js';
 import { loadBaseline, saveBaseline, buildBaseline } from '../src/baseline.js';
 import { installTool, toolStatus, toolsDir, MANIFEST } from '../src/tools.js';
@@ -28,12 +29,15 @@ Usage:
 Scan options:
   --ci                 CI mode: thresholds from failOn.ci (default high), gitleaks history, registry metadata
   --hook               pre-commit mode: staged files only, fast tools, fails on a new secret
-  --changed[=<ref>]    restrict SAST/secrets findings to staged files (no ref) or files changed since <ref>
+  --scope full|changed   the whole repo (default), or only files changed on this branch
+  --base <ref>         what --scope changed compares with (default: the PR's target branch, or origin's default branch)
+  --changed[=<ref>]    short for --scope changed --base <ref>; without a ref, staged files only
   --only a,b           run only these adapters (sighthound, semgrep, npm-audit, osv-scanner, pip-audit, gitleaks)
+  --skip a,b           leave these adapters out on purpose (otherwise a missing one fails --ci)
   --fail-on <sev>      override threshold: critical|high|medium|low|info|none
   --no-baseline        report everything as new
   --format md|text|json|sarif   stdout format (default: text locally, md in --ci)
-  --out <dir>          also write report.md, report.json, results.sarif into <dir>
+  --out <dir>          also write report.md, suppressed.md, report.json, results.sarif into <dir>
   --quiet              suppress progress on stderr
   --update-baseline    after the scan, write the baseline (same as baseline update)
 
@@ -49,7 +53,7 @@ function parseArgs(argv) {
     if (a.startsWith('--')) {
       const eq = a.indexOf('=');
       if (eq > 0) args.flags[a.slice(2, eq)] = a.slice(eq + 1);
-      else if (['only', 'fail-on', 'format', 'out', 'since', 'changed'].includes(a.slice(2)) && argv[i + 1] && !argv[i + 1].startsWith('--') && a.slice(2) !== 'changed') args.flags[a.slice(2)] = argv[++i];
+      else if (['only', 'skip', 'scope', 'base', 'fail-on', 'format', 'out', 'since', 'changed'].includes(a.slice(2)) && argv[i + 1] && !argv[i + 1].startsWith('--') && a.slice(2) !== 'changed') args.flags[a.slice(2)] = argv[++i];
       else args.flags[a.slice(2)] = true;
     } else args._.push(a);
   }
@@ -86,18 +90,21 @@ async function main() {
 async function cmdScan(args, log) {
   const root = resolveRoot(args._[0]);
   const mode = args.flags.hook ? 'hook' : args.flags.ci ? 'ci' : 'local';
-  let changed = null;
-  if (mode === 'hook') changed = 'staged';
-  else if (args.flags.changed === true) changed = 'staged';
-  else if (typeof args.flags.changed === 'string') changed = args.flags.changed;
-  const only = args.flags.only ? String(args.flags.only).split(',').map((s) => s.trim()) : null;
+  let scope = args.flags.scope || (args.flags.base ? 'changed' : 'full');
+  let base = args.flags.base || null;
+  if (mode === 'hook' || args.flags.changed === true) { scope = 'staged'; base = null; }
+  else if (typeof args.flags.changed === 'string') { scope = 'changed'; base = args.flags.changed; }
+  const list = (v) => (v ? String(v).split(',').map((s) => s.trim()).filter(Boolean) : null);
+  const only = list(args.flags.only);
+  const skip = list(args.flags.skip);
   const r = await runScan(root, {
-    mode, only, changed, useBaseline: !args.flags['no-baseline'], failOn: args.flags['fail-on'] || null, log,
+    mode, only, skip, scope, base, useBaseline: !args.flags['no-baseline'], failOn: args.flags['fail-on'] || null, log,
   });
   const format = args.flags.format || (mode === 'ci' ? 'md' : 'text');
   emit(r, format);
   if (args.flags.out) writeOutputs(r, path.resolve(args.flags.out), log);
   if (args.flags['update-baseline']) {
+    if (scope !== 'full') throw new Error('--update-baseline needs a full scan: a partial one would drop every finding it did not look at');
     const prev = loadBaseline(root);
     saveBaseline(root, buildBaseline(root, r.findings, r.toolVersions, prev));
     log(`[cg-secscan] baseline written: ${path.join(root, BASELINE_FILE)}`);
@@ -117,9 +124,10 @@ function stripConfig(r) { const { config, ...rest } = r; return rest; }
 function writeOutputs(r, dir, log) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'report.md'), toMarkdown(r) + '\n');
+  fs.writeFileSync(path.join(dir, 'suppressed.md'), toSuppressedList(r) + '\n');
   writeJson(path.join(dir, 'report.json'), stripConfig(r));
   writeJson(path.join(dir, 'results.sarif'), toSarif(r.findings, { toolVersions: r.toolVersions, cgSecscanVersion: r.cgSecscanVersion }));
-  log(`[cg-secscan] wrote report.md, report.json, results.sarif to ${dir}`);
+  log(`[cg-secscan] wrote report.md, suppressed.md, report.json, results.sarif to ${dir}`);
 }
 
 async function cmdInit(args, log) {
@@ -149,19 +157,6 @@ async function cmdInit(args, log) {
   if (args.flags.hook) { const h = installHook(root); log(`[cg-secscan] hook ${h.action}: ${h.file}`); }
   log(`[cg-secscan] commit ${CONFIG_FILE} and ${STATE_DIR}/ to share the baseline with CI.`);
   return 0;
-}
-
-function suggestedSemgrep(detect) {
-  const c = ['p/default', 'p/secrets'];
-  if (detect.languages.has('javascript') || detect.languages.has('typescript')) c.push('p/javascript', 'p/nodejs', 'p/react', 'p/typescript');
-  if (detect.languages.has('python')) c.push('p/python', 'p/django', 'p/flask');
-  if (detect.languages.has('go')) c.push('p/golang');
-  if (detect.languages.has('java')) c.push('p/java');
-  if (detect.languages.has('ruby')) c.push('p/ruby');
-  if (detect.languages.has('php')) c.push('p/php');
-  if (detect.languages.has('csharp')) c.push('p/csharp');
-  c.push('p/owasp-top-ten');
-  return [...new Set(c)];
 }
 
 async function cmdBaseline(args, log) {

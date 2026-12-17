@@ -55,11 +55,27 @@ Thresholds are per mode in `.cg-secscan.json`:
 { "failOn": { "local": "none", "ci": "high", "hook": "none" }, "hookFailOnSecrets": true }
 ```
 
+### Full or changed files
+
+```
+cg-secscan scan --scope full                          # the whole repository (default)
+cg-secscan scan --scope changed --base origin/main    # only files changed on this branch
+```
+
+On GitHub the same choice is a dropdown: Actions > security > Run workflow (see `docs/security.yml`,
+which scans changed files on pull requests and everything at night).
+
+`changed` covers files that differ from where the branch left `--base`, including uncommitted and
+new ones, plus secrets in the branch's own commits. Packages are checked when a lockfile changed.
+It cannot see a problem in a file the branch did not touch, or a data flow that crosses into one, so
+keep a regular full scan. Every report states its scope, and a base that cannot be found is an
+error, not an empty scan.
+
 ## Baseline and fingerprints
 
 A finding's identity is its tool, rule, file and normalised code snippet, not its line
 number. Editing code above a finding does not make it "new"; changing the flagged code
-does. Supply-chain findings key on advisory, package, version and lockfile. Secrets key
+does. The same flagged code appearing again in a file counts as a new finding. Supply-chain findings key on advisory, package, version and lockfile. Secrets key
 on a hash of the value, never the value.
 
 `cg-secscan baseline update` accepts the current state. The report lists findings that
@@ -112,7 +128,7 @@ Set `CG_SECSCAN_HOME` to a local checkout to run from source instead of `npx`.
 ## Commands
 
 ```
-cg-secscan scan [path] [--ci|--hook] [--changed[=ref]] [--only a,b]   # adapters: sighthound semgrep npm-audit osv-scanner pip-audit gitleaks [--fail-on sev] [--no-baseline] [--format text|md|json|sarif] [--out dir]
+cg-secscan scan [path] [--ci|--hook] [--scope full|changed] [--base ref] [--only a,b] [--skip a,b]   # adapters: sighthound semgrep npm-audit osv-scanner pip-audit gitleaks [--fail-on sev] [--no-baseline] [--format text|md|json|sarif] [--out dir]
 cg-secscan init [path] [--hook]
 cg-secscan baseline update|show
 cg-secscan deps [--since ref]
@@ -120,6 +136,13 @@ cg-secscan tools status|install [name…]
 cg-secscan hook install|uninstall
 cg-secscan detect [path]
 ```
+
+## Testing the tool itself
+
+`npm run planted` plants known problems and harmless lookalikes in a temp folder, scans them and
+prints which were caught. The list is `tests/planted/cases.mjs`, including the gaps we know about.
+It never affects the results of another repo. When a real problem slips through somewhere, add it
+there first, then fix the tool.
 
 ## Adding a tool
 
@@ -133,12 +156,23 @@ with its SHA-256. Register it in `src/adapters/index.js`.
 - Sighthound findings without a taint source are sink-only pattern hits and are lowered
   one severity notch with `extra.taintFlow: false`, so a "high" from Sighthound means an
   actual source-to-sink flow.
+- gitleaks scans the working tree in every full scan, and CI adds the git history. Secrets found
+  only in history are marked `[git history]`: they still need rotating.
+- Nothing is hidden automatically. A UUID in a field called `key` is grouped under "possible record
+  IDs", but it stays a full finding and can fail the build. Only a suppression, the baseline or an
+  exclude takes something out of the list, and the first line of every report counts all three.
+- Reports show vulnerable packages one row per installed version, with the version that clears
+  its advisories. npm and yarn v1 lockfiles also mark dev-only packages. JSON and SARIF keep
+  every advisory.
 - npm audit and osv-scanner report the same advisories; rows are merged on advisory id and
   package, the osv row wins (exact version, correct fixed-in), and `extra.alsoReportedBy`
-  records the other. Dev-only packages are marked from the lockfile.
-- A scanner that ran but crashed (error, zero findings) fails a CI run, so a broken tool never
-  passes as a clean one. `failOnToolError: false` in `.cg-secscan.json` overrides it per repo while an
-  upstream bug is open. Known: Sighthound 1.0 panics on Linux in repos with a nested `.gitignore`
+  records the other.
+- A scanner that applies to the repo but is missing or fails makes the scan INCOMPLETE, which fails
+  CI: zero findings from a scanner that did not run means nothing. Leave one out on purpose with
+  `--skip` or `"adapters": { "name": false }`. `failOnToolError: false` in `.cg-secscan.json` stops
+  it failing the build while an upstream bug is open; the report still says INCOMPLETE.
+  A Semgrep rule that runs out of time on a file counts as a failure; a file Semgrep could only partly
+  parse is listed in the report. Known: Sighthound 1.0 panics on Linux in repos with a nested `.gitignore`
   (`ignore` crate, "path is expected to be under the root"); Windows is unaffected.
 - No SARIF upload to GitHub Code Scanning by default: it needs Advanced Security on private
   repos. The SARIF file is produced anyway for anything that reads it.

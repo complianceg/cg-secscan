@@ -15,12 +15,14 @@ export const DEFAULTS = {
   failOn: { local: 'none', ci: 'high', hook: 'none' },
   // The commit hook always fails on a new secret, whatever failOn.hook says.
   hookFailOnSecrets: true,
-  // A scanner that ran but crashed (error and zero findings) fails the run in ci mode, so a
-  // broken tool never passes as a clean one. Set false per repo while an upstream bug is open.
+  // A scanner that applies to the repo but is missing or failed makes the scan INCOMPLETE, which
+  // fails the run in ci mode. Set false per repo while an upstream bug is open; the report still
+  // says INCOMPLETE. To leave a scanner out on purpose, set adapters.<name> to false.
   failOnToolError: true,
   // Suppressions: [{ tool?, rule?, path?, reason, expires? (YYYY-MM-DD) }]
   suppress: [],
-  semgrep: { configs: ['p/default'], extraArgs: [] },
+  // configs: [] picks rule packs for the languages found (see suggestedSemgrep)
+  semgrep: { configs: [], extraArgs: [] },
   gitleaks: { history: { local: false, ci: true } },
   supplyChain: { registryMetadata: { local: false, ci: true }, allowedRegistryHosts: ['registry.npmjs.org'] },
 };

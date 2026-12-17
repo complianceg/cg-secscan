@@ -15,29 +15,67 @@ function normalizeSnippet(s) {
 
 /**
  * Stable identity for a finding across edits elsewhere in the file:
- * SAST: tool + rule + file + normalized snippet (falls back to line when no snippet).
+ * SAST: tool + rule + file + the flagged code, whitespace normalised. Semgrep CE gives no snippet, so
+ *   the code is read from the file (readCode); the line number is only used when that fails too.
  * Secrets: tool + rule + file + hash of the secret (never the secret itself).
  * Supply chain: tool + vuln id + package + version + lockfile.
  */
-export function fingerprint(f) {
+export function fingerprint(f, code = null) {
   let key;
   if (f.category === 'supply-chain') {
     key = ['sc', f.tool, f.ruleId, f.extra?.package, f.extra?.version, f.file].join('|');
   } else if (f.category === 'secrets') {
     key = ['sec', f.tool, f.ruleId, f.file, f.extra?.secretHash || f.line].join('|');
   } else {
-    const body = f.snippet ? normalizeSnippet(f.snippet) : `L${f.line}`;
+    // hashed first: it can contain a secret, and unlike a snippet it is never cut short
+    const body = f.snippet ? normalizeSnippet(f.snippet) : code?.trim() ? sha256(code.replace(/\s+/g, ' ').trim()) : `L${f.line}`;
     key = ['sast', f.tool, f.ruleId, f.file, body].join('|');
   }
   return sha256(key).slice(0, 32);
 }
 
-export function finalize(f) {
+export function finalize(f, code = null) {
   f.severity = f.severity || 'medium';
   f.extra = f.extra || {};
-  f.fingerprint = fingerprint(f);
+  f.fingerprint = fingerprint(f, typeof code === 'string' ? code : null);
   f.status = 'new';
   return f;
+}
+
+/** The flagged lines, for a code finding that came without a snippet. */
+export function readCode(root, f, cache) {
+  if (f.category !== 'sast' || f.snippet || !f.file || !f.line) return null;
+  if (!cache.has(f.file)) {
+    let lines = null;
+    try { lines = fs.readFileSync(path.join(root, f.file), 'utf8').split(/\r?\n/); } catch { /* unreadable */ }
+    cache.set(f.file, lines);
+  }
+  return cache.get(f.file)?.slice(f.line - 1, f.endLine || f.line).join('\n') ?? null;
+}
+
+/**
+ * The same code can be flagged several times in one file, e.g. one vulnerable line pasted into a
+ * second route. Number the repeats, or accepting the first would accept every later copy unseen.
+ * The first keeps its plain fingerprint. Which copy is the added one cannot be told from the code,
+ * so the finding lists the lines of all of them.
+ */
+export function numberRepeats(findings) {
+  const groups = new Map();
+  for (const f of findings) {
+    if (f.category !== 'sast') continue;
+    if (!groups.has(f.fingerprint)) groups.set(f.fingerprint, []);
+    groups.get(f.fingerprint).push(f);
+  }
+  for (const [fp, list] of groups) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => (a.line || 0) - (b.line || 0));
+    const lines = list.map((f) => f.line);
+    list.forEach((f, i) => {
+      f.extra.sameCodeAtLines = lines;
+      if (i) f.fingerprint = sha256(`${fp}|repeat ${i + 1}`).slice(0, 32);
+    });
+  }
+  return findings;
 }
 
 const INLINE_RE = /cg-secscan-ignore(?::\s*([\w./:-]+))?(?:\s+(.*))?/;

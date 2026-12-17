@@ -2,20 +2,33 @@ const SEV_ICON = { critical: '🟥', high: '🟧', medium: '🟨', low: '🟦', 
 
 export function toMarkdown(r, { maxPerSection = 60 } = {}) {
   const L = [];
-  const crashedNote = r.crashed?.length ? `; ${r.crashed.join(', ')} crashed` : '';
-  const verdict = r.ok ? `✅ pass${crashedNote ? ' (with a crashed tool, see errors)' : ''}` : `❌ fail (${r.blocking.length} blocking, threshold ${r.threshold}${crashedNote})`;
-  L.push(`## cg-secscan ${r.cgSecscanVersion} · ${r.mode} · ${verdict}`);
+  const verdict = verdictOf(r);
+  L.push(`## cg-secscan ${r.cgSecscanVersion} · ${r.mode} · ${verdict.icon} ${verdict.text}`);
   L.push('');
+  L.push(`**${headline(r)}**`);
+  L.push('');
+  L.push(`Scope: ${scopeText(r)}.`);
+  L.push('');
+  if (r.incomplete.length) {
+    L.push('> ⚠️ **This scan is incomplete, so missing findings prove nothing.**');
+    for (const x of r.incomplete) L.push(`> - ${x.tool}: ${oneLine(x.why).slice(0, 300)}`);
+    L.push('');
+  }
+  if (r.partial.length) {
+    L.push(`> ℹ️ ${partialText(r)}: ${r.partial.slice(0, 10).map((x) => x.file).join(', ')}${r.partial.length > 10 ? ', …' : ''}`);
+    L.push('');
+  }
+  if (r.suppressedBy.length) {
+    L.push('Hidden by these suppressions (full list in `suppressed.md`):');
+    L.push('');
+    for (const x of r.suppressedBy.slice(0, 10)) L.push(`- ${x.count} × ${oneLine(x.reason)}`);
+    if (r.suppressedBy.length > 10) L.push(`- …and ${r.suppressedBy.length - 10} more`);
+    L.push('');
+  }
   const ran = r.toolRuns.filter((t) => t.ran);
   const skipped = r.toolRuns.filter((t) => !t.ran);
   L.push(`Scanned ${r.detect.files} files in ${(r.ms / 1000).toFixed(1)}s. Tools: ${ran.map((t) => `${t.tool} ${t.version || ''}`.trim()).join(', ') || 'none'}.` +
     (skipped.length ? ` Skipped: ${skipped.map((t) => `${t.tool} (${t.reason})`).join('; ')}.` : ''));
-  const errs = ran.filter((t) => t.error);
-  if (errs.length) L.push(`\n⚠️ Tool errors: ${errs.map((t) => `${t.tool}: ${t.error}`).join(' · ')}`);
-  L.push('');
-  L.push('| | new | baseline | suppressed |');
-  L.push('|---|---:|---:|---:|');
-  L.push(`| findings | ${r.counts.new || 0} | ${r.counts.baseline || 0} | ${r.counts.suppressed || 0} |`);
   const sev = Object.entries(r.counts.bySeverity).sort((a, b) => sevRank(b[0]) - sevRank(a[0])).map(([s, n]) => `${SEV_ICON[s] || ''} ${n} ${s}`).join(' · ');
   if (sev) L.push(`\nNew by severity: ${sev}`);
   if (!r.baseline.exists) L.push('\n_No baseline yet. Run `cg-secscan baseline update` after review to accept the current state._');
@@ -25,9 +38,31 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
   if (r.newFindings.length) {
     L.push(`### New findings (${r.newFindings.length})`);
     L.push('');
-    for (const f of r.newFindings.slice(0, maxPerSection)) L.push(fmtFinding(f));
-    if (r.newFindings.length > maxPerSection) L.push(`\n…and ${r.newFindings.length - maxPerSection} more (see JSON/SARIF).`);
-    L.push('');
+    const code = individually(r.newFindings);
+    for (const f of code.slice(0, maxPerSection)) L.push(fmtFinding(f));
+    if (code.length > maxPerSection) L.push(`\n…and ${code.length - maxPerSection} more (see JSON/SARIF).`);
+    if (code.length) L.push('');
+    const ids = r.newFindings.filter(isPossibleId);
+    if (ids.length) {
+      L.push(`#### Possible record IDs, need review (${ids.length})`);
+      L.push('');
+      L.push('UUIDs in a field called `key`. Often an internal id, sometimes a real key. They count like any other finding.');
+      L.push('');
+      const files = fileCounts(ids);
+      for (const [file, n] of files.slice(0, maxPerSection)) L.push(`- ${file}: ${n}`);
+      if (files.length > maxPerSection) L.push(`- …and ${files.length - maxPerSection} more files (see JSON/SARIF)`);
+      L.push('');
+    }
+    const pk = r.newPackages;
+    if (pk.length) {
+      L.push(`#### Vulnerable packages (${pk.length} packages, ${pk.reduce((n, p) => n + p.total, 0)} advisories)`);
+      L.push('');
+      L.push('| package | advisories | used | fix |');
+      L.push('|---|---|---|---|');
+      for (const p of pk.slice(0, maxPerSection)) L.push(`| \`${p.package}@${p.version}\` ${p.file} | ${fmtCounts(p, true)} | ${fmtUse(p) || '-'} | ${fmtFix(p)} |`);
+      if (pk.length > maxPerSection) L.push(`\n…and ${pk.length - maxPerSection} more packages (see JSON/SARIF).`);
+      L.push('');
+    }
   } else {
     L.push('### New findings\n\nNone.\n');
   }
@@ -55,20 +90,71 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
     L.push('\n_Run `cg-secscan baseline update` to drop them from the baseline._\n');
   }
 
-  const supp = r.findings.filter((f) => f.status === 'suppressed');
-  if (supp.length) {
-    L.push(`<details><summary>Suppressed (${supp.length})</summary>\n`);
-    for (const f of supp.slice(0, 40)) L.push(`- ${f.tool} ${f.ruleId} ${loc(f)} — ${f.suppressedBy}`);
-    L.push('\n</details>\n');
-  }
   return L.join('\n');
+}
+
+/** PASS is only for a complete scan with nothing blocking. Without a threshold nothing can fail, so it says DONE. */
+function verdictOf(r) {
+  const blocking = r.blocking.length ? `FAIL (${r.blocking.length} blocking, threshold ${r.threshold})` : '';
+  if (r.incomplete.length) return { icon: r.ok ? '⚠️' : '❌', text: [blocking, 'INCOMPLETE'].filter(Boolean).join(' · ') };
+  if (blocking) return { icon: '❌', text: blocking };
+  if (r.mode === 'hook') return { icon: '✅', text: 'PASS (staged files only)' };
+  if (r.threshold === 'none') return { icon: 'ℹ️', text: 'DONE (no threshold set, so nothing can fail)' };
+  if (r.scope.kind !== 'full' && !r.scope.files) return { icon: 'ℹ️', text: 'NOTHING TO SCAN (no files changed)' };
+  return { icon: '✅', text: `PASS (nothing new at ${r.threshold} or above${r.scope.kind === 'full' ? '' : ', changed files only'})` };
+}
+
+function scopeText(r) {
+  if (r.scope.kind === 'full') return 'full repository';
+  const what = r.scope.kind === 'staged' ? 'staged for commit' : `changed since ${r.scope.base}`;
+  return `${r.scope.files} file(s) ${what}; the rest of the repository was not scanned`;
+}
+function partialText(r) { return `${r.partial.length} file(s) were only partly read by ${[...new Set(r.partial.map((x) => x.tool))].join(', ')}`; }
+
+function headline(r) {
+  const c = r.counts;
+  return `${c.new || 0} to review · ${c.suppressed || 0} hidden by suppressions · ${c.baseline || 0} accepted in the baseline · ${c.excluded || 0} in excluded paths`;
+}
+
+/** Every suppressed finding, uncapped: the report itself only shows totals per suppression. */
+export function toSuppressedList(r) {
+  const L = [`# Suppressed findings (${r.counts.suppressed || 0})`, ''];
+  for (const { reason, count } of r.suppressedBy) {
+    L.push(`## ${count} × ${oneLine(reason)}`, '');
+    for (const f of r.findings) if (f.suppressedBy === reason) L.push(fmtFinding(f));
+    L.push('');
+  }
+  if (!r.suppressedBy.length) L.push('None.');
+  return L.join('\n');
+}
+
+function isPossibleId(f) { return !!f.extra?.possibleRecordId; }
+function individually(list) { return list.filter((f) => !isGrouped(f) && !isPossibleId(f)); }
+function fileCounts(list) {
+  const by = new Map();
+  for (const f of list) by.set(f.file, (by.get(f.file) || 0) + 1);
+  return [...by].sort((a, b) => b[1] - a[1]);
+}
+
+// Supply-chain findings are shown per package; everything else one by one.
+function isGrouped(f) { return f.category === 'supply-chain' && !!f.extra?.package; }
+function fmtCounts(p, icons) {
+  return Object.entries(p.bySeverity).sort((a, b) => sevRank(b[0]) - sevRank(a[0])).map(([s, n]) => `${icons ? `${SEV_ICON[s] || ''} ` : ''}${n} ${s}`).join(', ');
+}
+function fmtUse(p) {
+  return [p.direct === null ? '' : p.direct ? 'direct' : 'transitive', p.dev ? 'dev only' : ''].filter(Boolean).join(', ');
+}
+function fmtFix(p) {
+  if (!p.upgradeTo) return 'none listed';
+  return `>= ${p.upgradeTo}${p.unfixed ? ` (${p.unfixed} without a listed fix)` : ''}`;
 }
 
 function fmtFinding(f) {
   const head = `- ${SEV_ICON[f.severity] || ''} **${f.severity}** \`${f.ruleId}\` ${loc(f)}`;
   const body = `  ${oneLine(f.message)}${f.cwe ? ` [${f.cwe}]` : ''}${f.extra?.confidence ? ` (confidence ${f.extra.confidence})` : ''}`;
   const snip = f.snippet && f.category === 'sast' ? `\n  \`${oneLine(f.snippet).slice(0, 140)}\`` : '';
-  return `${head}\n${body}${snip}`;
+  const same = f.extra?.sameCodeAtLines ? `\n  Same code at lines ${f.extra.sameCodeAtLines.join(', ')}: check each.` : '';
+  return `${head}\n${body}${snip}${same}`;
 }
 
 function loc(f) { return f.file ? `${f.file}${f.line ? `:${f.line}` : ''}` : ''; }
@@ -78,12 +164,22 @@ function sevRank(s) { return { critical: 4, high: 3, medium: 2, low: 1, info: 0 
 /** Compact text for terminals and hook output. */
 export function toText(r) {
   const lines = [];
-  lines.push(`cg-secscan ${r.mode}: ${r.ok ? 'PASS' : 'FAIL'} · ${r.counts.new || 0} new, ${r.counts.baseline || 0} baseline, ${r.counts.suppressed || 0} suppressed · ${(r.ms / 1000).toFixed(1)}s`);
+  lines.push(`cg-secscan ${r.mode}: ${verdictOf(r).text} · ${(r.ms / 1000).toFixed(1)}s`);
+  lines.push(`  ${headline(r)}`);
+  lines.push(`  scope: ${scopeText(r)}`);
+  if (r.partial.length) lines.push(`  note: ${partialText(r)} (listed in report.json)`);
+  for (const x of r.suppressedBy.slice(0, 10)) lines.push(`    hidden: ${x.count} × ${oneLine(x.reason).slice(0, 140)}`);
+  for (const x of r.incomplete) lines.push(`  INCOMPLETE  ${x.tool}: ${oneLine(x.why).slice(0, 200)}`);
   for (const t of r.toolRuns) lines.push(`  ${t.ran ? '✓' : '·'} ${t.tool.padEnd(12)} ${t.ran ? `${t.count} finding(s) in ${t.ms}ms${t.error ? ` ⚠ ${t.error}` : ''}` : t.reason}`);
   if (r.newFindings.length) {
     lines.push('');
-    for (const f of r.newFindings.slice(0, 40)) lines.push(`  ${f.severity.toUpperCase().padEnd(8)} ${f.ruleId}  ${loc(f)}\n           ${oneLine(f.message).slice(0, 160)}`);
-    if (r.newFindings.length > 40) lines.push(`  …and ${r.newFindings.length - 40} more`);
+    const code = individually(r.newFindings);
+    for (const f of code.slice(0, 40)) lines.push(`  ${f.severity.toUpperCase().padEnd(8)} ${f.ruleId}  ${loc(f)}\n           ${oneLine(f.message).slice(0, 160)}`);
+    if (code.length > 40) lines.push(`  …and ${code.length - 40} more`);
+    const ids = r.newFindings.filter(isPossibleId);
+    if (ids.length) lines.push(`  REVIEW   ${ids.length} possible record ID(s) in ${fileCounts(ids).length} file(s): UUIDs in a field called "key", any of which may be a real key`);
+    for (const p of r.newPackages.slice(0, 40)) lines.push(`  PACKAGE  ${p.package}@${p.version}  ${fmtCounts(p)}${fmtUse(p) ? ` (${fmtUse(p)})` : ''}  fix: ${fmtFix(p)}`);
+    if (r.newPackages.length > 40) lines.push(`  …and ${r.newPackages.length - 40} more packages`);
   }
   for (const d of r.deps) for (const fl of d.flags || []) lines.push(`  DEP      ${fl.kind} ${fl.package}@${fl.version}: ${fl.detail}`);
   if (r.blocking.length) lines.push(`\n${r.blocking.length} blocking finding(s) at threshold "${r.threshold}".`);

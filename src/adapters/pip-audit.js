@@ -2,6 +2,11 @@ import path from 'node:path';
 import { run, relPosix, which } from '../util.js';
 import { toolsDir } from '../tools.js';
 
+// Windows ships placeholder python.exe files that only open the Microsoft Store. Launching one
+// makes Node abort on the next spawn, which took the whole scan down.
+const STORE_ALIAS = /[\\/]Microsoft[\\/]WindowsApps[\\/]/i;
+const isPython = (bin) => /^python/i.test(path.basename(bin));
+
 export const name = 'pip-audit';
 export const category = 'supply-chain';
 
@@ -14,7 +19,9 @@ export function available() {
   const bin = which('pip-audit', [toolsDir()]);
   if (bin) return { ok: true, bin };
   // fall back to `python -m pip_audit` when the module is installed but the script is not on PATH
-  for (const py of ['python3', 'python']) {
+  for (const cmd of ['python3', 'python']) {
+    const py = which(cmd, [], { skip: STORE_ALIAS });
+    if (!py) continue;
     const r = run(py, ['-m', 'pip_audit', '--version']);
     if (r.status === 0) return { ok: true, bin: py, module: true };
   }
@@ -22,7 +29,7 @@ export function available() {
 }
 
 export function version(bin) {
-  const r = bin.startsWith('python') ? run(bin, ['-m', 'pip_audit', '--version']) : run(bin, ['--version']);
+  const r = isPython(bin) ? run(bin, ['-m', 'pip_audit', '--version']) : run(bin, ['--version']);
   return ((r.stdout + r.stderr).match(/\d+\.\d+\.\d+/) || [null])[0];
 }
 
@@ -31,7 +38,7 @@ export function scan({ root, bin, detect }) {
   const errors = [];
   for (const req of detect.lockfiles.pythonRequirements) {
     const rel = relPosix(root, req);
-    const base = bin.startsWith('python') ? [bin, ['-m', 'pip_audit']] : [bin, []];
+    const base = isPython(bin) ? [bin, ['-m', 'pip_audit']] : [bin, []];
     // --no-deps: audit exactly what the file pins; resolving would need a build environment and network.
     const args = [...base[1], '-r', req, '--no-deps', '--format', 'json', '--progress-spinner', 'off', '--disable-pip'];
     const r = run(base[0], args, { cwd: path.dirname(req) });

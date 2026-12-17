@@ -19,7 +19,7 @@ CG_SECSCAN="${CG_SECSCAN_HOME:+node $CG_SECSCAN_HOME/bin/cg-secscan.js}"; CG_SEC
 
 $CG_SECSCAN tools status                       # what is installed; `tools install` fetches pinned osv-scanner + gitleaks
 $CG_SECSCAN scan --format json --out "$CLAUDE_SCRATCHPAD/cg-secscan" > "$CLAUDE_SCRATCHPAD/cg-secscan/scan.json"
-$CG_SECSCAN scan --changed=origin/main         # SAST/secrets only for files changed on this branch
+$CG_SECSCAN scan --scope changed --base origin/main   # only files changed on this branch
 $CG_SECSCAN deps                               # lockfile diff since the baseline commit
 ```
 

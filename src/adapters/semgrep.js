@@ -20,11 +20,29 @@ export function version(bin) {
   return (r.stdout.match(/\d+\.\d+\.\d+/) || [null])[0];
 }
 
-export function scan({ root, bin, config }) {
-  const configs = config.semgrep?.configs?.length ? config.semgrep.configs : ['p/default'];
-  const args = ['scan', '--json', '--metrics=off', '--quiet', '--disable-version-check'];
+/** Rule packs for the languages in the repo. p/expressjs carries SQL injection rules the general packs lack. */
+export function suggestedSemgrep(detect) {
+  const c = ['p/default', 'p/secrets'];
+  if (detect.languages.has('javascript') || detect.languages.has('typescript')) c.push('p/javascript', 'p/nodejs', 'p/expressjs', 'p/react', 'p/typescript');
+  if (detect.languages.has('python')) c.push('p/python', 'p/django', 'p/flask');
+  if (detect.languages.has('go')) c.push('p/golang');
+  if (detect.languages.has('java')) c.push('p/java');
+  if (detect.languages.has('ruby')) c.push('p/ruby');
+  if (detect.languages.has('php')) c.push('p/php');
+  if (detect.languages.has('csharp')) c.push('p/csharp');
+  c.push('p/owasp-top-ten');
+  return [...new Set(c)];
+}
+
+export function scan({ root, bin, config, detect }) {
+  const configs = config.semgrep?.configs?.length ? config.semgrep.configs : suggestedSemgrep(detect);
+  const args = ['scan', '--json', '--metrics=off', '--quiet', '--disable-version-check',
+    // the defaults give up on a rule after 5 s and drop a file after 3 such rules, without saying so
+    '--timeout=30', '--timeout-threshold=0'];
   for (const c of configs) args.push('--config', c);
-  for (const g of config.exclude || []) args.push('--exclude', g.replace(/^\*\*\//, ''));
+  // `--exclude=x`, never two arguments: on Windows semgrep expands a bare `.git/**` into the files it
+  // matches and scans them all, so excluded files were scanned and others reported twice.
+  for (const g of config.exclude || []) args.push(`--exclude=${g.replace(/^\*\*\//, '')}`);
   args.push(...(config.semgrep?.extraArgs || []), '.');
   const r = run(bin, args, { cwd: root, env: { ...process.env, SEMGREP_SEND_METRICS: 'off' } });
   if (r.error) return { findings: [], error: r.error.message };
@@ -33,8 +51,25 @@ export function scan({ root, bin, config }) {
   if (start < 0) return { findings: [], error: r.stderr.trim().slice(0, 500) || 'no JSON output' };
   let json;
   try { json = JSON.parse(text.slice(start)); } catch (e) { return { findings: [], error: `bad JSON: ${e.message}` }; }
-  const errors = (json.errors || []).filter((e) => e.level === 'error').map((e) => e.message || e.type);
-  return { findings: parse(json, root), error: errors.length ? errors.slice(0, 3).join('; ') : undefined };
+  return { findings: parse(json, root), ...coverage(json, root) };
+}
+
+/**
+ * What semgrep could not check, which it only mentions in `errors`, mostly at level "warn".
+ * A rule that did not finish on a file is a failure (`error`). A file with a part semgrep could
+ * not parse is a gap (`partial`): the rest of it was checked.
+ */
+export function coverage(json, root) {
+  const failed = [], unfinished = new Set(), partial = new Set();
+  for (const e of json.errors || []) {
+    const type = String(Array.isArray(e.type) ? e.type[0] : e.type || '');
+    const file = e.path ? relPosix(root, e.path) : null;
+    if (/timeout|memory|overflow|too ?many/i.test(type)) unfinished.add(file || 'unknown file');
+    else if (/pars|syntax|lexical/i.test(type) && file) partial.add(file);
+    else if (e.level === 'error') failed.push(e.message || type);
+  }
+  if (unfinished.size) failed.push(`ran out of time or memory on ${unfinished.size} file(s): ${[...unfinished].slice(0, 5).join(', ')}${unfinished.size > 5 ? ', ...' : ''}`);
+  return { error: failed.length ? failed.slice(0, 3).join('; ') : undefined, partial: [...partial] };
 }
 
 function sev(extra) {

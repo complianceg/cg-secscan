@@ -9,19 +9,24 @@
 
 name: security
 
+# Pull requests scan only the files they change; the whole repository is scanned every night.
+# To choose yourself: Actions tab > security > Run workflow, then pick the branch and the scope.
 on:
-  push:
-    branches: [main]          # add your integration branch, e.g. [dev, main]
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
   pull_request:
-    branches: [main]
+    branches: [main]          # add your integration branch, e.g. [dev, main]
+  schedule:
+    - cron: '0 6 * * *'       # nightly, 06:00 UTC, on the default branch
   workflow_dispatch:
+    inputs:
+      scope:
+        description: What to scan
+        type: choice
+        options: [changed, full]
+        default: changed
 
 jobs:
   cg-secscan:
-    uses: complianceg/cg-secscan/.github/workflows/scan.yml@v0.2.3
+    uses: complianceg/cg-secscan/.github/workflows/scan.yml@v0.3.0   # first release with `scope`
     permissions:
       contents: read
       pull-requests: write
@@ -31,8 +36,9 @@ jobs:
       # (fine-grained PAT or GitHub App token, Contents:read on cg-secscan only) and every
       # repo inherits it. Drop these two lines if cg-secscan is ever made public.
       cg-secscan-token: ${{ secrets.CG_SECSCAN_TOKEN }}
-    # Optional inputs, all defaulted -- uncomment only if you need them:
-    # with:
+    with:
+      scope: ${{ github.event_name == 'schedule' && 'full' || inputs.scope || 'changed' }}
+    # Optional inputs, all defaulted -- add under `with:` only if you need them:
     #   fail-on: high          # critical|high|medium|low|info|none  (default: .cg-secscan.json ci threshold)
     #   only: gitleaks,osv-scanner
     #   semgrep: true

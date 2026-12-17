@@ -20,6 +20,14 @@ on:
         description: cg-secscan git ref to run (defaults to the ref this workflow was called at)
         type: string
         default: ''
+      scope:
+        description: full (whole repository) or changed (only files changed on this branch)
+        type: string
+        default: full
+      base:
+        description: what scope "changed" compares with (default the PR's target, else the default branch)
+        type: string
+        default: ''
       fail-on:
         description: override the CI threshold (critical|high|medium|low|info|none)
         type: string
@@ -113,14 +121,31 @@ jobs:
       - name: scan
         id: scan
         working-directory: ${{ inputs.working-directory }}
+        env:
+          FAIL_ON: ${{ inputs.fail-on }}
+          ONLY: ${{ inputs.only }}
+          SEMGREP: ${{ inputs.semgrep }}
+          PIP_AUDIT: ${{ inputs.pip-audit }}
+          SIGHTHOUND: ${{ inputs.sighthound }}
+          SCOPE: ${{ inputs.scope }}
+          BASE: ${{ inputs.base || github.event.pull_request.base.sha || format('origin/{0}', github.event.repository.default_branch) }}
         run: |
           set +e
           mkdir -p "$GITHUB_WORKSPACE/cg-secscan-out"
           ARGS=(scan --ci --quiet --out "$GITHUB_WORKSPACE/cg-secscan-out")
-          [ -n "${{ inputs.fail-on }}" ] && ARGS+=(--fail-on "${{ inputs.fail-on }}")
-          [ -n "${{ inputs.only }}" ] && ARGS+=(--only "${{ inputs.only }}")
+          [ -n "$FAIL_ON" ] && ARGS+=(--fail-on "$FAIL_ON")
+          [ -n "$ONLY" ] && ARGS+=(--only "$ONLY")
+          ARGS+=(--scope "$SCOPE")
+          [ "$SCOPE" = "changed" ] && ARGS+=(--base "$BASE")
+          # switched off on purpose by the caller; anything else that is missing fails the scan
+          SKIP=()
+          [ "$SEMGREP" = "false" ] && SKIP+=(semgrep)
+          [ "$PIP_AUDIT" = "false" ] && SKIP+=(pip-audit)
+          [ "$SIGHTHOUND" = "false" ] && SKIP+=(sighthound)
+          [ ${#SKIP[@]} -gt 0 ] && ARGS+=(--skip "$(IFS=,; echo "${SKIP[*]}")")
           node "$GITHUB_WORKSPACE/.cg-secscan-tool/bin/cg-secscan.js" "${ARGS[@]}" > "$GITHUB_WORKSPACE/cg-secscan-out/stdout.md"
           echo "status=$?" >> "$GITHUB_OUTPUT"
+          [ -f "$GITHUB_WORKSPACE/cg-secscan-out/report.md" ] || echo "cg-secscan could not scan; see the log of this step." > "$GITHUB_WORKSPACE/cg-secscan-out/report.md"
           cat "$GITHUB_WORKSPACE/cg-secscan-out/report.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
@@ -147,6 +172,6 @@ jobs:
       - name: verdict
         run: |
           if [ "${{ steps.scan.outputs.status }}" != "0" ]; then
-            echo "::error::cg-secscan found new findings at or above the threshold. See the job summary."
+            echo "::error::cg-secscan found new findings at or above the threshold, or the scan is incomplete. See the job summary."
             exit 1
           fi

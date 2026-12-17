@@ -1,4 +1,4 @@
-import { run, relPosix, cvssToSeverity, normalizeSeverity } from '../util.js';
+import { run, relPosix, cvssToSeverity, normalizeSeverity, cmpVer } from '../util.js';
 import { resolveTool } from '../tools.js';
 
 export const name = 'osv-scanner';
@@ -41,18 +41,6 @@ function severityOf(vuln, groups) {
   const cvss = (vuln.severity || []).find((s) => /CVSS/i.test(s.type));
   if (cvss?.score && /^\d/.test(cvss.score)) return cvssToSeverity(cvss.score);
   return 'medium';
-}
-
-function cmpVer(a, b) {
-  const pa = String(a).split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : x));
-  const pb = String(b).split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : x));
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const x = pa[i] ?? 0, y = pb[i] ?? 0;
-    if (x === y) continue;
-    if (typeof x === 'number' && typeof y === 'number') return x - y;
-    return String(x) < String(y) ? -1 : 1;
-  }
-  return 0;
 }
 
 /** The fixed version for the range that actually contains the installed version. */

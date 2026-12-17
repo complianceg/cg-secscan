@@ -58,6 +58,8 @@ jobs:
             || cargo install --git https://github.com/Corgea/Sighthound --tag "$(node -p "require('./tools.json').sighthound.version")" sighthound
       - name: pinned binaries
         run: node bin/cg-secscan.js tools install && node bin/cg-secscan.js tools status
+      - name: planted problems, every scanner must catch what it is recorded to catch
+        run: node scripts/planted.mjs --require-all
       - name: scan fixture, expect the known findings
         run: |
           node bin/cg-secscan.js scan fixtures/node-vuln --no-baseline --format json --quiet > out.json || true

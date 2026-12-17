@@ -1,23 +1,25 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { readJson, gitChangedFiles, nowIso, relPosix, matchesAny, gitIgnored } from './util.js';
+import { readJson, nowIso, relPosix, matchesAny, gitIgnored } from './util.js';
 import { loadConfig } from './config.js';
 import { detectRepo } from './detect.js';
 import { selectAdapters } from './adapters/index.js';
-import { finalize, inlineSuppression, configSuppression, applyExcludes, meetsThreshold, sortFindings } from './findings.js';
+import { resolveScope, copyScope } from './scope.js';
+import { finalize, readCode, numberRepeats, inlineSuppression, configSuppression, applyExcludes, meetsThreshold, sortFindings } from './findings.js';
 import { loadBaseline, applyBaseline, resolvedSince } from './baseline.js';
 import { npmLockDiff, registryMeta } from './deps.js';
-import { dedupeSupplyChain } from './supplychain.js';
+import { dedupeSupplyChain, groupByPackage } from './supplychain.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const CG_SECSCAN_VERSION = readJson(path.join(HERE, '..', 'package.json')).version;
 
 /**
  * Run a scan. mode: 'local' | 'ci' | 'hook'.
- * changed: null (whole tree) | 'staged' | '<git ref>' to restrict SAST/secrets findings to changed files.
+ * scope: 'full' | 'changed' (files that differ from `base`) | 'staged'. Outside full, code and secret
+ * scanners read only those files, and package scanners run only if a lockfile is among them.
  */
 export async function runScan(root, {
-  mode = 'local', only = null, changed = null, useBaseline = true, failOn = null, log = () => {},
+  mode = 'local', only = null, skip = null, scope: wantScope = 'full', base = null, useBaseline = true, failOn = null, log = () => {},
 } = {}) {
   const startedAt = Date.now();
   const config = loadConfig(root);
@@ -30,34 +32,44 @@ export async function runScan(root, {
     detect.lockfiles[k] = detect.lockfiles[k].filter((abs) => !matchesAny(relPosix(root, abs), config.exclude || []));
   }
   detect.anyLockfile = Object.values(detect.lockfiles).some((a) => a.length > 0);
-  const selection = selectAdapters(config, detect, { only, mode });
+  const selection = selectAdapters(config, detect, { only, skip, mode });
 
-  let changedFiles = null;
-  if (changed) {
-    changedFiles = new Set(gitChangedFiles(root, changed === 'staged' ? null : changed));
-    log(`[cg-secscan] restricting to ${changedFiles.size} changed file(s)`);
-  }
-  const lockfileChanged = !changedFiles || [...changedFiles].some((f) => /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|requirements\.txt|poetry\.lock|go\.mod|Cargo\.lock|Gemfile\.lock|composer\.lock)$/.test(f));
+  const scope = resolveScope(root, { scope: wantScope, base, exclude: config.exclude });
+  const changedFiles = scope.files || null;
+  if (changedFiles) log(`[cg-secscan] scanning ${changedFiles.size} changed file(s)`);
+  const lockfileChanged = !changedFiles || Object.values(detect.lockfiles).flat().some((abs) => changedFiles.has(relPosix(root, abs)));
+  const subset = changedFiles ? copyScope(root, scope) : null;
+  const scanRoot = subset?.dir || root;
 
   const toolRuns = [];
   let findings = [];
-  for (const row of selection) {
-    if (!row.enabled) { toolRuns.push({ tool: row.name, ran: false, reason: row.reason }); continue; }
-    if (row.category === 'supply-chain' && !lockfileChanged) { toolRuns.push({ tool: row.name, ran: false, reason: 'no lockfile changed' }); continue; }
-    const t0 = Date.now();
-    log(`[cg-secscan] ${row.name} ${row.version || ''}`.trim());
-    let res;
-    try { res = row.adapter.scan({ root, bin: row.bin, config, detect, mode }); }
-    catch (e) { res = { findings: [], error: e.message }; }
-    const list = (res.findings || []).map(finalize);
-    findings.push(...list);
-    toolRuns.push({ tool: row.name, ran: true, version: row.version, ms: Date.now() - t0, count: list.length, error: res.error || null });
-  }
+  const codeCache = new Map();
+  try {
+    for (const row of selection) {
+      if (!row.enabled) { toolRuns.push({ tool: row.name, ran: false, reason: row.reason, ...(row.missing ? { missing: true } : {}) }); continue; }
+      const packages = row.category === 'supply-chain';
+      if (packages && !lockfileChanged) { toolRuns.push({ tool: row.name, ran: false, reason: 'no lockfile changed' }); continue; }
+      // a branch can add a secret and delete the file again, so secrets still run on its commits
+      if (!packages && subset?.count === 0 && !(row.category === 'secrets' && scope.from)) { toolRuns.push({ tool: row.name, ran: false, reason: 'no changed files' }); continue; }
+      const t0 = Date.now();
+      log(`[cg-secscan] ${row.name} ${row.version || ''}`.trim());
+      let res;
+      const where = packages ? root : scanRoot;
+      try { res = row.adapter.scan({ root: where, repoRoot: root, scope, bin: row.bin, config, detect, mode }); }
+      catch (e) { res = { findings: [], error: e.message }; }
+      const list = (res.findings || []).map((f) => finalize(f, readCode(where, f, codeCache)));
+      findings.push(...list);
+      toolRuns.push({ tool: row.name, ran: true, version: row.version, ms: Date.now() - t0, count: list.length, error: res.error || null, ...(res.partial?.length ? { partial: res.partial } : {}) });
+    }
+  } finally { subset?.remove(); }
+  numberRepeats(findings);
 
-  findings = dedupeSupplyChain(applyExcludes(findings, config.exclude), root);
+  const included = applyExcludes(findings, config.exclude);
+  const excluded = findings.length - included.length;
+  findings = dedupeSupplyChain(included, root);
   markGitignoredSecrets(findings, root, detect);
   if (changedFiles) {
-    findings = findings.filter((f) => f.category === 'supply-chain' || (f.file && changedFiles.has(f.file)));
+    findings = findings.filter((f) => f.category === 'supply-chain' || f.extra.historyOnly || (f.file && changedFiles.has(f.file)));
   }
 
   // suppressions
@@ -96,24 +108,35 @@ export async function runScan(root, {
   const blocking = newFindings.filter((f) => meetsThreshold(f.severity, threshold)
     || (mode === 'hook' && config.hookFailOnSecrets && f.category === 'secrets'));
 
-  const crashed = toolRuns.filter((t) => t.ran && t.error && t.count === 0).map((t) => t.tool);
+  // Zero findings only means something if every scanner that applies here ran to the end.
+  const incomplete = [
+    ...toolRuns.filter((t) => t.missing).map((t) => ({ tool: t.tool, why: 'not installed' })),
+    ...toolRuns.filter((t) => t.ran && t.error).map((t) => ({ tool: t.tool, why: `failed: ${t.error}` })),
+  ];
+  if (!changedFiles && !toolRuns.some((t) => t.ran)) incomplete.push({ tool: 'all', why: 'no scanner ran' });
+  // a finding can only be called resolved by the scanner that reported it, looking at the whole tree
+  const trusted = new Set(toolRuns.filter((t) => t.ran && !t.error).map((t) => t.tool));
   const toolVersions = Object.fromEntries(toolRuns.filter((t) => t.ran).map((t) => [t.tool, t.version]));
   return {
     cgSecscanVersion: CG_SECSCAN_VERSION,
     root, mode, startedAt: new Date(startedAt).toISOString(), finishedAt: nowIso(), ms: Date.now() - startedAt,
     detect: { languages: Object.fromEntries(detect.languages), lockfiles: Object.fromEntries(Object.entries(detect.lockfiles).map(([k, v]) => [k, v.length])), files: detect.fileCount },
+    scope: { kind: scope.kind, base: scope.base || null, files: changedFiles ? changedFiles.size : null },
+    partial: toolRuns.flatMap((t) => (t.partial || []).map((file) => ({ tool: t.tool, file }))),
     toolRuns, toolVersions,
     threshold,
-    counts: summarize(findings),
+    counts: { ...summarize(findings), excluded },
+    suppressedBy: groupSuppressions(findings),
     findings,
     newFindings,
+    newPackages: groupByPackage(newFindings),
     blocking,
-    resolved: useBaseline ? resolvedSince(findings, baseline) : [],
+    resolved: useBaseline && !changedFiles ? resolvedSince(findings, baseline).filter((x) => trusted.has(x.tool)) : [],
     baseline: { exists: !!baseline.updatedAt, commit: baseline.commit, updatedAt: baseline.updatedAt, size: Object.keys(baseline.findings).length },
     deps,
-    crashed,
+    incomplete,
     config,
-    ok: blocking.length === 0 && !(mode === 'ci' && config.failOnToolError !== false && crashed.length > 0),
+    ok: blocking.length === 0 && !(mode === 'ci' && config.failOnToolError !== false && incomplete.length > 0),
   };
 }
 
@@ -133,6 +156,13 @@ function markGitignoredSecrets(findings, root, detect) {
     f.extra.gitignored = true;
     f.message = `[gitignored, local file only] ${f.message}`;
   }
+}
+
+/** What each suppression hides, biggest first. */
+function groupSuppressions(findings) {
+  const by = new Map();
+  for (const f of findings) if (f.status === 'suppressed') by.set(f.suppressedBy, (by.get(f.suppressedBy) || 0) + 1);
+  return [...by].map(([reason, count]) => ({ reason, count })).sort((a, b) => b.count - a.count);
 }
 
 function summarize(findings) {

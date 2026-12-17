@@ -34,7 +34,7 @@ export function run(cmd, args = [], opts = {}) {
 }
 
 /** Find an executable on PATH (plus extra dirs). Returns absolute path or null. */
-export function which(name, extraDirs = []) {
+export function which(name, extraDirs = [], { skip = null } = {}) {
   const exts = IS_WIN
     ? ['', ...(process.env.PATHEXT || '.EXE;.CMD;.BAT').split(';').map((e) => e.toLowerCase())]
     : [''];
@@ -42,6 +42,7 @@ export function which(name, extraDirs = []) {
   for (const d of dirs) {
     for (const ext of exts) {
       const candidate = path.join(d, name + ext);
+      if (skip?.test(candidate)) continue;
       try {
         if (fs.statSync(candidate).isFile()) return candidate;
       } catch { /* not here */ }
@@ -137,17 +138,6 @@ export function gitHead(cwd) {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-/** Files changed: staged (default) or versus a base ref. Repo-relative POSIX paths. */
-export function gitChangedFiles(root, base = null) {
-  const common = ['diff', '--name-only', '--diff-filter=ACMR'];
-  const attempts = base ? [[...common, `${base}...HEAD`], [...common, base]] : [[...common, '--cached']];
-  for (const args of attempts) {
-    const r = run('git', args, { cwd: root });
-    if (r.status === 0) return r.stdout.split(/\r?\n/).filter(Boolean);
-  }
-  return [];
-}
-
 export function gitShow(root, ref, file) {
   const r = run('git', ['show', `${ref}:${file}`], { cwd: root });
   return r.status === 0 ? r.stdout : null;
@@ -168,3 +158,16 @@ export function gitIgnored(root, files) {
 }
 
 export function nowIso() { return new Date().toISOString(); }
+
+/** Compare dotted versions numerically: <0, 0 or >0. */
+export function cmpVer(a, b) {
+  const pa = String(a).split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : x));
+  const pb = String(b).split(/[.+-]/).map((x) => (/^\d+$/.test(x) ? Number(x) : x));
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const x = pa[i] ?? 0, y = pb[i] ?? 0;
+    if (x === y) continue;
+    if (typeof x === 'number' && typeof y === 'number') return x - y;
+    return String(x) < String(y) ? -1 : 1;
+  }
+  return 0;
+}

@@ -1,8 +1,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { run, relPosix, sha256 } from '../util.js';
+import { run, relPosix, sha256, gitShow } from '../util.js';
 import { resolveTool } from '../tools.js';
+import { looksLikeRecordId } from '../identifiers.js';
 
 export const name = 'gitleaks';
 export const category = 'secrets';
@@ -20,25 +21,75 @@ export function version(bin) {
 }
 
 /**
- * mode.hook: staged changes only. history=true: full git history. Otherwise: working tree.
+ * mode.hook: staged changes only. Otherwise the files in scope, plus git history: all of it when
+ * gitleaks.history is on for this mode, or just the branch's own commits when only changed files
+ * are scanned. History alone is not enough: gitleaks' git mode reads diffs and can miss a secret
+ * that is sitting in the tree today.
  */
-export function scan({ root, bin, config, mode, detect }) {
-  const report = path.join(os.tmpdir(), `cg-secscan-gitleaks-${process.pid}.json`);
-  const common = ['--report-format', 'json', '--report-path', report, '--exit-code', '0', '--no-banner', '--no-color'];
-  let args;
+export function scan({ root, repoRoot = root, scope, bin, config, mode, detect }) {
+  const readText = fileReader(root, repoRoot);
+  if (mode === 'hook' && detect.hasGit) {
+    const r = leaks(repoRoot, bin, ['git', '--pre-commit', '--staged']);
+    return { findings: parse(r.rows, repoRoot, { readText }), error: r.error };
+  }
+  const tree = leaks(root, bin, ['dir']);
+  const findings = parse(tree.rows, root, { readText });
+  const errors = [tree.error];
   const wantHistory = mode === 'ci' ? config.gitleaks?.history?.ci : config.gitleaks?.history?.local;
-  if (mode === 'hook' && detect.hasGit) args = ['git', '--pre-commit', '--staged', ...common, '.'];
-  else if (wantHistory && detect.hasGit) args = ['git', ...common, '.'];
-  else args = ['dir', ...common, '.'];
+  const range = scope?.from ? [`--log-opts=${scope.from}..HEAD`] : [];
+  if (detect.hasGit && (range.length || (wantHistory && scope?.kind !== 'staged'))) {
+    const past = leaks(repoRoot, bin, ['git', ...range]);
+    errors.push(past.error);
+    findings.push(...historyOnly(parse(past.rows, repoRoot, { readText }), findings));
+  }
+  return { findings, error: errors.filter(Boolean).join('; ') || undefined };
+}
 
-  const r = run(bin, args, { cwd: root });
-  if (r.error) return { findings: [], error: r.error.message };
-  let arr = [];
+function leaks(root, bin, command) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-secscan-gitleaks-'));
+  const report = path.join(dir, 'report.json'); // holds raw secrets: private dir, always removed
   try {
-    if (fs.existsSync(report)) { arr = JSON.parse(fs.readFileSync(report, 'utf8') || '[]'); fs.rmSync(report, { force: true }); }
-  } catch (e) { return { findings: [], error: `bad report: ${e.message}` }; }
-  if (r.status !== 0) return { findings: parse(arr, root), error: r.stderr.trim().slice(0, 300) || `exit ${r.status}` };
-  return { findings: parse(arr, root) };
+    const r = run(bin, [...command, '--report-format', 'json', '--report-path', report, '--exit-code', '0', '--no-banner', '--no-color', '.'], { cwd: root });
+    if (r.error) return { rows: [], error: r.error.message };
+    const failed = r.status !== 0 ? r.stderr.trim().slice(0, 300) || `exit ${r.status}` : undefined;
+    if (!fs.existsSync(report)) return { rows: [], error: failed || 'no report written' };
+    return { rows: JSON.parse(fs.readFileSync(report, 'utf8') || '[]'), error: failed };
+  } catch (e) {
+    return { rows: [], error: `bad report: ${e.message}` };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function fileReader(root, repoRoot) {
+  const cache = new Map();
+  // a history row is judged against the file as it was in that commit
+  return (rel, commit) => {
+    const key = `${commit || ''}:${rel}`;
+    if (!cache.has(key)) {
+      let text = null;
+      try { text = commit ? gitShow(repoRoot, commit, rel) : fs.readFileSync(path.join(root, rel), 'utf8'); } catch { /* unreadable */ }
+      cache.set(key, text);
+    }
+    return cache.get(key);
+  };
+}
+
+/** History rows not already found in the tree, one per secret and file however many commits carry it. */
+export function historyOnly(past, current) {
+  const id = (f) => `${f.ruleId}|${f.file}|${f.extra.secretHash}`;
+  const inTree = new Set(current.map(id));
+  const out = new Map();
+  for (const f of past) {
+    if (inTree.has(id(f))) continue;
+    const seen = out.get(id(f));
+    if (seen) { seen.extra.commits++; continue; }
+    f.extra.historyOnly = true;
+    f.extra.commits = 1;
+    f.message = `[git history] ${f.message}`;
+    out.set(id(f), f);
+  }
+  return [...out.values()];
 }
 
 function redact(s) {
@@ -47,7 +98,7 @@ function redact(s) {
   return t.slice(0, 4) + '…' + t.slice(-2);
 }
 
-export function parse(arr, root) {
+export function parse(arr, root, { readText = () => null } = {}) {
   return (arr || []).map((l) => ({
     tool: name,
     category,
@@ -60,11 +111,13 @@ export function parse(arr, root) {
     snippet: null, // never carry the secret
     cwe: 'CWE-798',
     extra: {
-      secretHash: sha256(String(l.Secret || '')).slice(0, 16),
+      // line endings differ between a Windows checkout and CI; the hash must not
+      secretHash: sha256(String(l.Secret || '').replace(/\r\n/g, '\n')).slice(0, 16),
       commit: l.Commit || null,
       author: l.Author || null,
       entropy: l.Entropy ?? null,
       redacted: redact(l.Secret),
+      ...(looksLikeRecordId({ ruleId: l.RuleID, file: relPosix(root, l.File), match: l.Match, secret: l.Secret, readText: () => readText(relPosix(root, l.File), l.Commit) }) ? { possibleRecordId: true } : {}),
     },
   }));
 }
