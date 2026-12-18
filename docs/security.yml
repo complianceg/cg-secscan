@@ -25,12 +25,12 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    secrets:
-      # Required while complianceg/cg-secscan is private: your GITHUB_TOKEN cannot check out
-      # another private repo. Set CG_SECSCAN_TOKEN as an org-level Actions secret once
-      # (fine-grained PAT or GitHub App token, Contents:read on cg-secscan only) and every
-      # repo inherits it. Drop these two lines if cg-secscan is ever made public.
-      cg-secscan-token: ${{ secrets.CG_SECSCAN_TOKEN }}
+    # No secrets block. complianceg/cg-secscan is public, so the workflow checks itself
+    # out with your own built-in GITHUB_TOKEN and needs nothing from you. If it is ever
+    # made private again, add:
+    #   secrets:
+    #     cg-secscan-token: ${{ secrets.CG_SECSCAN_TOKEN }}
+    # and see docs/GUIDE.md -- a private copy needs TWO grants, not one.
     # Optional inputs, all defaulted -- uncomment only if you need them:
     # with:
     #   fail-on: high          # critical|high|medium|low|info|none  (default: .cg-secscan.json ci threshold)

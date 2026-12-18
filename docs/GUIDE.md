@@ -69,7 +69,7 @@ Two things in the box to be aware of:
 
 ## 3. How this repo is hosted (already done)
 
-This repository is `complianceg/cg-secscan`, hosted **private**. The hand-over rebrand has
+This repository is `complianceg/cg-secscan`, hosted **public**. The hand-over rebrand has
 already been applied: the org name is filled in everywhere and the licence line is set. The
 `rebrand.sh` script is not in this repo, because it has nothing left to do here.
 
@@ -85,8 +85,24 @@ git tag v0.2.4 && git push --tags
 
 Consumers do not move until someone bumps their `@v0.2.3` by hand — which is the point.
 
-**Visibility is private, so access takes two separate things.** They are easy to confuse,
-and each fails differently:
+**Visibility is public, so access needs nothing.** The workflow falls back to each
+caller's own built-in `GITHUB_TOKEN`, and any repository in any organisation can call it.
+That was the deciding factor rather than a preference: two of the three application
+repositories live in `complianceg-labs`, a separate organisation, and a **private**
+reusable workflow cannot be called across organisations at all — the per-repository Access
+setting stops at "repositories in this organisation" and the enterprise-wide option needs an
+Enterprise account, which neither organisation has. Private would have gated
+`complianceg/iq` and nothing else.
+
+The cost, recorded so nobody re-litigates it blind: `fixtures/` is publicly readable, and
+it is deliberately vulnerable — a synthetic app with a generated secret and dependencies
+pinned to known-advisory versions. It is synthetic, but secret-scanning crawlers will find
+it.
+
+<details>
+<summary>If it is ever made private again, it takes TWO grants, not one</summary>
+
+They are easy to confuse, and each fails differently:
 
 1. *Permission to call the workflow.* **Settings → Actions → General → Access** on this
    repo, set to allow access from other repositories in the organisation. Without it a
@@ -99,12 +115,13 @@ and each fails differently:
    inherits it; `docs/security.yml` already wires it through. Without it the run fails at
    *checkout cg-secscan* with a repository-not-found error that looks like a typo.
 
-If cg-secscan is ever made public, step 1 and the token both stop being necessary and the
-`secrets:` block in the caller can be deleted; the workflow falls back to `github.token`
-on its own.
+Both became unnecessary when the repository went public on 16 December; the workflow
+falls back to `github.token` on its own.
 
 Repos in a *different* organisation cannot call a private reusable workflow at all — they
-need their own copy.
+need their own copy. That is the constraint that decided public.
+
+</details>
 
 ---
 

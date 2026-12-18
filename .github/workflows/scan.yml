@@ -51,12 +51,13 @@ on:
     secrets:
       cg-secscan-token:
         description: >-
-          Token with read access to complianceg/cg-secscan. REQUIRED while this repo is
-          private: the caller's GITHUB_TOKEN is scoped to the caller's own repository and
-          cannot check out a second private repo, whatever the Actions access setting says
-          (that setting governs calling this workflow, not cloning it). Use a GitHub App
-          installation token or a fine-grained PAT with Contents:read on cg-secscan only.
-          Leave unset if cg-secscan is ever made public.
+          Token with read access to complianceg/cg-secscan. NOT NEEDED TODAY -- this repo
+          is public, so the checkout below falls back to the caller's own GITHUB_TOKEN.
+          Kept for the case where it goes private again: a caller's GITHUB_TOKEN is scoped
+          to the caller's own repository and cannot check out a second private repo,
+          whatever the Actions access setting says (that setting governs calling this
+          workflow, not cloning it). Then use a GitHub App installation token, or a
+          fine-grained PAT with Contents:read on cg-secscan only.
         required: false
 
 jobs:
