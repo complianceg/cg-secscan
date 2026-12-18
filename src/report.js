@@ -67,8 +67,10 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
       L.push('');
       L.push('| package | advisories | used | fix |');
       L.push('|---|---|---|---|');
-      for (const p of pk.slice(0, maxPerSection)) L.push(`| \`${p.package}@${p.version}\` ${p.file} | ${fmtCounts(p, true)} | ${fmtUse(p) || '-'} | ${fmtFix(p)} |`);
+      for (const p of pk.slice(0, maxPerSection)) L.push(`| \`${p.package}@${p.version}\`${p.estimated ? ' (version estimated)' : ''} ${p.file} | ${fmtCounts(p, true)} | ${fmtUse(p) || '-'} | ${fmtFix(p)} |`);
       if (pk.length > maxPerSection) L.push(`\n…and ${pk.length - maxPerSection} more packages (see JSON/SARIF).`);
+      const est = pk.filter((p) => p.estimated);
+      if (est.length) L.push(`\n_Version estimated_ (${est.length} package${est.length === 1 ? '' : 's'}, ${est.reduce((n, p) => n + p.total, 0)} advisories): the file does not pin these, so osv-scanner picked a version that may not be the one installed. They still count. Pin them, or check the installed version (\`pip show <package>\`).`);
       L.push('');
     }
   } else {
@@ -144,6 +146,7 @@ function headline(r) {
     b?.rotated ? `${b.rotated} rotated secrets` : '',
     `${c.suppressed || 0} hidden by suppressions`,
     `${c.excluded || 0} in excluded paths`,
+    c.ownFiles ? `${c.ownFiles} in cg-secscan's own test files (not this repository)` : '',
   ].filter(Boolean).join(' · ');
 }
 
@@ -223,7 +226,7 @@ export function toText(r) {
     if (code.length > 40) lines.push(`  …and ${code.length - 40} more`);
     const ids = r.newFindings.filter(isPossibleId);
     if (ids.length) lines.push(`  REVIEW   ${ids.length} possible record ID(s) in ${fileCounts(ids).length} file(s): UUIDs in a field called "key", any of which may be a real key`);
-    for (const p of r.newPackages.slice(0, 40)) lines.push(`  PACKAGE  ${p.package}@${p.version}  ${fmtCounts(p)}${fmtUse(p) ? ` (${fmtUse(p)})` : ''}  fix: ${fmtFix(p)}`);
+    for (const p of r.newPackages.slice(0, 40)) lines.push(`  PACKAGE  ${p.package}@${p.version}${p.estimated ? ' (version estimated, not pinned)' : ''}  ${fmtCounts(p)}${fmtUse(p) ? ` (${fmtUse(p)})` : ''}  fix: ${fmtFix(p)}`);
     if (r.newPackages.length > 40) lines.push(`  …and ${r.newPackages.length - 40} more packages`);
   }
   if (r.backlog?.open) {

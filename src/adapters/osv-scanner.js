@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { run, relPosix, cvssToSeverity, normalizeSeverity, cmpVer } from '../util.js';
 import { resolveTool } from '../tools.js';
 
@@ -31,7 +33,7 @@ export async function scan({ root, bin, exec }) {
   }
   let json;
   try { json = JSON.parse(text.slice(start)); } catch (e) { return { findings: [], error: `bad JSON: ${e.message}` }; }
-  return { findings: parse(json, root), error: r.status > 1 ? r.stderr.trim().slice(0, 300) : undefined };
+  return { findings: markEstimated(parse(json, root), root), error: r.status > 1 ? r.stderr.trim().slice(0, 300) : undefined };
 }
 
 function severityOf(vuln, groups) {
@@ -92,4 +94,44 @@ export function parse(json, root) {
     }
   }
   return out;
+}
+
+/** pip's spelling rules: case, and runs of - _ . are the same name. */
+function pipName(n) { return String(n || '').toLowerCase().replace(/[-_.]+/g, '-'); }
+
+/**
+ * Exact pins (`name==1.2.3`) in a requirements file and the files it includes with -r or -c.
+ * Anything else (a range, no version, an unreadable file) is not a pin.
+ */
+export function requirementPins(abs, seen = new Set()) {
+  const pins = new Map();
+  if (seen.has(abs)) return pins;
+  seen.add(abs);
+  let text;
+  try { text = fs.readFileSync(abs, 'utf8'); } catch { return pins; }
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/(^|\s)#.*$/, '').trim();
+    const inc = line.match(/^(?:-r|--requirement|-c|--constraint)[=\s]+(\S+)/);
+    if (inc) { for (const [k, v] of requirementPins(path.resolve(path.dirname(abs), inc[1]), seen)) if (!pins.has(k)) pins.set(k, v); continue; }
+    const m = line.match(/^([A-Za-z0-9][\w.-]*)\s*(?:\[[^\]]*\])?\s*===?\s*([^\s;,]+)\s*(?:;.*)?$/);
+    if (m && !pins.has(pipName(m[1]))) pins.set(pipName(m[1]), m[2]);
+  }
+  return pins;
+}
+
+/**
+ * For a requirements file osv-scanner also works out the packages it does not pin, and picks a version
+ * for each: not necessarily the one installed. Those findings stay, and count, but say so.
+ */
+export function markEstimated(findings, root) {
+  const cache = new Map();
+  for (const f of findings) {
+    if (f.extra?.ecosystem !== 'PyPI' || !/\.(txt|in)$/i.test(f.file || '')) continue;
+    if (!cache.has(f.file)) cache.set(f.file, requirementPins(path.join(root, f.file)));
+    const pin = cache.get(f.file).get(pipName(f.extra.package));
+    if (pin && cmpVer(pin, f.extra.version) === 0) continue;
+    f.extra.versionEstimated = true;
+    f.message += ` [version estimated: ${f.extra.package} is not pinned in ${path.basename(f.file)}, so the installed version may differ]`;
+  }
+  return findings;
 }

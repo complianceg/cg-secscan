@@ -17,7 +17,8 @@ function normalizeSnippet(s) {
  * Stable identity for a finding across edits elsewhere in the file:
  * SAST: tool + rule + file + the flagged code, whitespace normalised. Semgrep CE gives no snippet, so
  *   the code is read from the file (readCode); the line number is only used when that fails too.
- * Secrets: tool + rule + file + hash of the secret (never the secret itself).
+ * Secrets: tool + rule + file + hash of the secret (never the secret itself). A scanner that does not
+ *   give the secret (Semgrep) gets a hash of the flagged line instead, then the line number.
  * Supply chain: tool + vuln id + package + version + lockfile.
  */
 export function fingerprint(f, code = null) {
@@ -25,7 +26,8 @@ export function fingerprint(f, code = null) {
   if (f.category === 'supply-chain') {
     key = ['sc', f.tool, f.ruleId, f.extra?.package, f.extra?.version, f.file].join('|');
   } else if (f.category === 'secrets') {
-    key = ['sec', f.tool, f.ruleId, f.file, f.extra?.secretHash || f.line].join('|');
+    const lineHash = code?.trim() ? sha256(code.replace(/\s+/g, ' ').trim()).slice(0, 16) : null;
+    key = ['sec', f.tool, f.ruleId, f.file, f.extra?.secretHash || lineHash || f.line].join('|');
   } else {
     // hashed first: it can contain a secret, and unlike a snippet it is never cut short
     const body = f.snippet ? normalizeSnippet(f.snippet) : code?.trim() ? sha256(code.replace(/\s+/g, ' ').trim()) : `L${f.line}`;
@@ -42,9 +44,10 @@ export function finalize(f, code = null) {
   return f;
 }
 
-/** The flagged lines, for a code finding that came without a snippet. */
+/** The flagged lines, for a code finding that came without a snippet, or a secret without its hash. Only ever hashed. */
 export function readCode(root, f, cache) {
-  if (f.category !== 'sast' || f.snippet || !f.file || !f.line) return null;
+  const wanted = f.category === 'sast' ? !f.snippet : f.category === 'secrets' && !f.extra?.secretHash;
+  if (!wanted || !f.file || !f.line) return null;
   if (!cache.has(f.file)) {
     let lines = null;
     try { lines = fs.readFileSync(path.join(root, f.file), 'utf8').split(/\r?\n/); } catch { /* unreadable */ }

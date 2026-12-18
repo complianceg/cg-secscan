@@ -14,7 +14,7 @@ run on full scans (or with `--additional`), for review only, and never fail a bu
 |---|---|---|
 | SAST | [Sighthound](https://github.com/Corgea/Sighthound) (tree-sitter, taint) | injection, SSRF, path traversal, XSS, eval |
 | SAST | [Semgrep CE](https://github.com/semgrep/semgrep) | the same classes with 2,000+ framework-aware rules |
-| Secrets | [gitleaks](https://github.com/gitleaks/gitleaks) | tokens and keys in the tree or the history |
+| Secrets | [gitleaks](https://github.com/gitleaks/gitleaks), and Semgrep's secret rules | tokens and keys in the tree or the history (Semgrep: the tree only) |
 | Supply chain | `npm audit` + [osv-scanner](https://github.com/google/osv-scanner) | known advisories in npm, Python (uv, poetry, Pipfile, PDM, requirements), Go, Cargo, Ruby, PHP lockfiles, deduped |
 | Supply chain | [pip-audit](https://github.com/pypa/pip-audit) (CI, or where pip works) | pinned `requirements*.txt` against the PyPI advisory DB, merged with the osv rows |
 | Supply chain | built-in lockfile diff | new packages with install scripts, unusual registry hosts, git URLs, fresh publishes |
@@ -43,6 +43,8 @@ needs a Rust build (`cargo install --git https://github.com/Corgea/Sighthound --
 and Semgrep and pip-audit install with pip. Without Semgrep a local scan still runs, but says
 INCOMPLETE. A `pyproject.toml` without a lockfile
 is reported as a gap: Python supply chain needs `uv.lock`, `poetry.lock` or pinned requirements.
+For a package a `requirements*.txt` does not pin, osv-scanner picks a version itself, which may not
+be the one installed: those findings still count, marked "version estimated".
 
 ## Where it runs
 
@@ -111,7 +113,8 @@ cg-secscan baseline set --id 3f9a1c20 --status false-positive --reason "input is
 
 - A secret cannot be accepted. It keeps failing every scan that reads it until it is marked
   `rotated` or `false-positive`. Possible record IDs are the exception: they are tracked like any
-  other finding, since most of them are not secrets.
+  other finding, since most of them are not secrets. This holds for a secret Semgrep finds, too: a
+  token one scanner misses, the other may not.
 - Overdue findings are reported, they do not fail the scan.
 - A finding is only called resolved by a full scan in which its own scanner finished and could read
   the file. Until then it stays open. Moving a file makes its findings new, since the path is part of
@@ -175,7 +178,8 @@ jobs:
       pull-requests: write
 ```
 
-It installs Semgrep, fetches the pinned binaries, builds Sighthound once for full scans and caches it,
+It installs Semgrep, fetches the pinned binaries, builds Sighthound once for full scans and caches it
+(even when the scan fails), keeps its own copy outside the scanned folder,
 runs `cg-secscan scan --ci`, writes the report to the job summary, updates one PR comment in
 place, uploads `report.md`, `report.json` and `results.sarif`, and fails the job on new
 findings above the threshold. Pin the tag.

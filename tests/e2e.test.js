@@ -85,7 +85,9 @@ test('cli: init writes config + baseline in a temp git repo, then a rescan is cl
   const again = cgSecscan(['scan', '--format', 'json', '--quiet'], dir);
   assert.equal(again.status, 0);
   const j = JSON.parse(again.stdout);
-  assert.deepEqual(j.newFindings.map((f) => f.category), ['secrets'], 'everything is known, but an open secret still counts');
+  // gitleaks finds the token, and so does Semgrep's secret rule when Semgrep is installed: both are secrets
+  assert.deepEqual([...new Set(j.newFindings.map((f) => f.category))], ['secrets'], 'everything is known, but an open secret still counts');
+  assert.ok(j.newFindings.some((f) => f.tool === 'gitleaks'));
   assert.ok(j.backlog.open > 0);
   assert.equal(cgSecscan(['baseline', 'set', '--tool', 'gitleaks', '--status', 'rotated', '--reason', 'synthetic', '--approved-by', 't'], dir).status, 0);
   assert.equal(JSON.parse(cgSecscan(['scan', '--only', 'gitleaks', '--format', 'json', '--quiet'], dir).stdout).counts.new, 0);

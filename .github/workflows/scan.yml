@@ -98,42 +98,61 @@ jobs:
           path: .cg-secscan-tool
           token: ${{ secrets.cg-secscan-token || github.token }}
 
+      # out of the scanned folder: its own test cases (fake secrets, vulnerable lockfiles) are not this repo's
+      - name: move cg-secscan out of the scanned folder
+        id: tool
+        run: |
+          mv .cg-secscan-tool "$RUNNER_TEMP/cg-secscan-tool"
+          echo "CG_TOOL=$RUNNER_TEMP/cg-secscan-tool" >> "$GITHUB_ENV"
+          echo "tools-hash=$(sha256sum "$RUNNER_TEMP/cg-secscan-tool/tools.json" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
 
       - name: semgrep
         run: |
-          pip install --quiet "$(node -p "require('./.cg-secscan-tool/tools.json').semgrep.pip")"
+          pip install --quiet "$(node -p "require(process.env.CG_TOOL + '/tools.json').semgrep.pip")"
           semgrep --version
 
       - name: pip-audit
         if: inputs.pip-audit && (inputs.scope == 'full' || inputs.additional)
         continue-on-error: true
         run: |
-          pip install --quiet "$(node -p "require('./.cg-secscan-tool/tools.json')['pip-audit'].pip")"
+          pip install --quiet "$(node -p "require(process.env.CG_TOOL + '/tools.json')['pip-audit'].pip")"
           pip-audit --version
 
-      - name: cache sighthound
+      # restore and save apart: a combined cache step saves only when the job passes, and a scan with
+      # findings fails the job, so Sighthound would be built again every time
+      - name: restore sighthound
         if: inputs.sighthound && (inputs.scope == 'full' || inputs.additional)
         continue-on-error: true
         id: sh-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cargo/bin/sighthound
-          key: sighthound-${{ hashFiles('.cg-secscan-tool/tools.json') }}-${{ runner.os }}
+          key: sighthound-${{ steps.tool.outputs.tools-hash }}-${{ runner.os }}
 
       - name: build sighthound
+        id: sh-build
         if: inputs.sighthound && (inputs.scope == 'full' || inputs.additional) && steps.sh-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         timeout-minutes: 30
         run: |
-          TAG="$(node -p "require('./.cg-secscan-tool/tools.json').sighthound.version")"
+          TAG="$(node -p "require(process.env.CG_TOOL + '/tools.json').sighthound.version")"
           cargo install --locked --git https://github.com/Corgea/Sighthound --tag "$TAG" sighthound \
             || cargo install --git https://github.com/Corgea/Sighthound --tag "$TAG" sighthound
 
+      - name: save sighthound
+        if: steps.sh-build.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo/bin/sighthound
+          key: sighthound-${{ steps.tool.outputs.tools-hash }}-${{ runner.os }}
+
       - name: pinned binaries
-        run: node .cg-secscan-tool/bin/cg-secscan.js tools install && node .cg-secscan-tool/bin/cg-secscan.js tools status
+        run: node "$CG_TOOL/bin/cg-secscan.js" tools install && node "$CG_TOOL/bin/cg-secscan.js" tools status
 
       - name: scan
         id: scan
@@ -160,7 +179,7 @@ jobs:
           [ "$PIP_AUDIT" = "false" ] && SKIP+=(pip-audit)
           [ "$SIGHTHOUND" = "false" ] && SKIP+=(sighthound)
           [ ${#SKIP[@]} -gt 0 ] && ARGS+=(--skip "$(IFS=,; echo "${SKIP[*]}")")
-          node "$GITHUB_WORKSPACE/.cg-secscan-tool/bin/cg-secscan.js" "${ARGS[@]}" > "$GITHUB_WORKSPACE/cg-secscan-out/stdout.md"
+          node "$CG_TOOL/bin/cg-secscan.js" "${ARGS[@]}" > "$GITHUB_WORKSPACE/cg-secscan-out/stdout.md"
           echo "status=$?" >> "$GITHUB_OUTPUT"
           [ -f "$GITHUB_WORKSPACE/cg-secscan-out/report.md" ] || echo "cg-secscan could not scan; see the log of this step." > "$GITHUB_WORKSPACE/cg-secscan-out/report.md"
           cat "$GITHUB_WORKSPACE/cg-secscan-out/report.md" >> "$GITHUB_STEP_SUMMARY"

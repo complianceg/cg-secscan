@@ -87,13 +87,25 @@ function sev(extra) {
   return 'low';
 }
 
+// Hard-coded credentials, the CWE ids Semgrep's secret rules carry
+const SECRET_CWES = new Set(['CWE-798', 'CWE-259', 'CWE-321', 'CWE-547']);
+
+/**
+ * A rule that finds a credential in the code reports a secret, not a code issue: it must keep failing
+ * until the secret is rotated or marked false-positive, and can never be accepted, like gitleaks' own.
+ */
+export function isSecretRule(checkId, cwes) {
+  return /(^|\.)secrets?\./i.test(checkId) || cwes.some((c) => SECRET_CWES.has(c));
+}
+
 export function parse(json, root) {
   return (json.results || []).map((r) => {
     const cwe = r.extra?.metadata?.cwe;
-    const cweText = Array.isArray(cwe) ? cwe[0] : cwe;
+    const cwes = (Array.isArray(cwe) ? cwe : cwe ? [cwe] : []).map((c) => (String(c).match(/CWE-\d+/i) || [''])[0].toUpperCase()).filter(Boolean);
+    const secret = isSecretRule(r.check_id, cwes);
     return {
       tool: name,
-      category,
+      category: secret ? 'secrets' : category,
       // semgrep puts the folder in front of a local rule's id, and that differs per machine
       ruleId: `semgrep/${r.check_id.replace(/^.*\.(?=cg-secscan-)/, '')}`,
       severity: sev(r.extra),
@@ -101,8 +113,9 @@ export function parse(json, root) {
       file: relPosix(root, r.path),
       line: r.start?.line || null,
       endLine: r.end?.line || null,
-      snippet: r.extra?.lines && r.extra.lines !== 'requires login' ? r.extra.lines : null,
-      cwe: cweText ? (String(cweText).match(/CWE-\d+/i) || [null])[0]?.toUpperCase() || null : null,
+      // never carry a secret's line, even where semgrep gives it
+      snippet: !secret && r.extra?.lines && r.extra.lines !== 'requires login' ? r.extra.lines : null,
+      cwe: cwes[0] || null,
       extra: {
         confidence: r.extra?.metadata?.confidence || null,
         likelihood: r.extra?.metadata?.likelihood || null,

@@ -12,6 +12,8 @@ import { npmLockDiff, registryMeta } from './deps.js';
 import { dedupeSupplyChain, groupByPackage } from './supplychain.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
+// cg-secscan's own checkout and output, when they sit inside the scanned workspace (CI): never the repo's code
+const OWN_FILES = ['**/.cg-secscan-tool/**', '**/cg-secscan-out/**'];
 export const CG_SECSCAN_VERSION = readJson(path.join(HERE, '..', 'package.json')).version;
 
 /**
@@ -28,7 +30,7 @@ export async function runScan(root, {
   const startedAt = Date.now();
   const config = loadConfig(root);
   // never report on cg-secscan's own checkout or output inside a scanned workspace (CI), whatever the config says
-  config.exclude = [...new Set([...(config.exclude || []), '**/.cg-secscan-tool/**', '**/cg-secscan-out/**', '**/.git/**', '**/node_modules/**', '**/.venv/**', '**/venv/**', '**/__pycache__/**'])];
+  config.exclude = [...new Set([...(config.exclude || []), ...OWN_FILES, '**/.git/**', '**/node_modules/**', '**/.venv/**', '**/venv/**', '**/__pycache__/**'])];
   const detect = detectRepo(root);
   // excluded paths never feed the supply-chain adapters either (e.g. a vulnerable fixture lockfile)
   for (const k of Object.keys(detect.lockfiles)) {
@@ -79,7 +81,9 @@ export async function runScan(root, {
   numberRepeats(findings);
 
   const included = applyExcludes(findings, config.exclude);
-  const excluded = findings.length - included.length;
+  // counted apart: they are cg-secscan's test cases, and do not say anything about this repository
+  const ownFiles = findings.filter((f) => f.file && matchesAny(f.file, OWN_FILES)).length;
+  const excluded = findings.length - included.length - ownFiles;
   findings = dedupeSupplyChain(included, root);
   markGitignoredSecrets(findings, root, detect);
   if (changedFiles) {
@@ -148,7 +152,7 @@ export async function runScan(root, {
     partial: toolRuns.flatMap((t) => (t.partial || []).map((file) => ({ tool: t.tool, file }))),
     toolRuns, toolVersions,
     threshold,
-    counts: { ...summarize(findings), excluded },
+    counts: { ...summarize(findings), excluded, ownFiles },
     suppressedBy: groupSuppressions(findings),
     findings,
     newFindings,

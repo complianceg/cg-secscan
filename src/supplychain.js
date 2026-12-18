@@ -141,12 +141,13 @@ export function groupByPackage(findings) {
     if (!groups.has(key)) {
       groups.set(key, {
         package: f.extra.package, version: f.extra.version, file: f.file, ecosystem: f.extra.ecosystem || null,
-        direct: f.extra.direct ?? null, dev: f.extra.dev ?? null,
+        direct: f.extra.direct ?? null, dev: f.extra.dev ?? null, estimated: false,
         total: 0, bySeverity: {}, upgradeTo: null, unfixed: 0, advisories: [],
       });
     }
     const g = groups.get(key);
     g.total++;
+    if (f.extra.versionEstimated) g.estimated = true;
     g.bySeverity[f.severity] = (g.bySeverity[f.severity] || 0) + 1;
     g.advisories.push(f.ruleId.split('/').pop());
     if (!f.extra.fixedIn) g.unfixed++;
