@@ -194,7 +194,11 @@ spends time on them: Claude reads the code around each new code finding and answ
 |---|---|---|
 | confirmed | the developer, in the PR comment and `fix-tasks.md` | a plausible attack path, with evidence and the smallest fix |
 | unsure | the developer, as real | the code shown does not settle it |
-| likely false positive | the security reviewer | Claude names the guard that makes it safe |
+| likely false positive | the security reviewer | Claude names the guard that makes it safe, and no risk remains |
+
+A likely false positive is kept as unsure, so it still counts as real, when Claude says any risk
+remains, when its reason mentions remaining risk, or when its confidence is low. This is checked
+by cg-secscan, not left to the prompt.
 
 It is advisory. Blocking is decided by the scanners alone, and triage closes nothing: a likely
 false positive becomes `false-positive` only when a security reviewer merges the triage pull
@@ -203,7 +207,9 @@ approver in the baseline. Each finding is reviewed once; a changed line is a new
 reviewed again. Code that tries to talk the reviewer into a dismissal is never dismissed.
 
 Turn it on with `triage: true` and an `anthropic-api-key` secret (see `docs/security.yml`).
-What is sent to the Claude API: about 100 lines around each code finding. Not sent: secret
+What is sent to the Claude API: about 100 lines around each code finding, plus up to 160 lines
+from elsewhere in the same file: where the function holding the finding is called, and where names
+on the flagged lines are defined. Code in other files is not sent. Not sent: secret
 findings, package advisories, files that usually hold credentials (`.env`, keys), lines flagged
 as secrets, and key-like strings, which are masked. Settings in `.cg-secscan.json`:
 
@@ -212,7 +218,10 @@ as secrets, and key-like strings, which are masked. Settings in `.cg-secscan.jso
 ```
 
 `mode: "label"` lists likely false positives with everything else, for a trial period in which the
-reviewer checks Claude's calls; `"route"` folds them away once that has shown they can be trusted.
+reviewer checks Claude's calls; `"route"` folds away the high-confidence ones once that has shown
+they can be trusted. Medium-confidence ones stay listed in both modes. The PR comment uses the short
+`triage-comment.md`: fix tasks in full, high-confidence false positives grouped by rule; every
+reason is in `triage.md` in the run's artifact.
 Locally: `ANTHROPIC_API_KEY=... cg-secscan triage --report <the scan's --out folder>`
 (after `npm ci` in the cg-secscan folder, which installs the Claude SDK; the scanner itself has no
 dependencies).

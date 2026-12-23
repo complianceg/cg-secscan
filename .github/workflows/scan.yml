@@ -244,7 +244,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           MARK="<!-- cg-secscan-report -->"
-          BODY="$(printf '%s\n' "$MARK" && cat cg-secscan-out/report.md && { [ -f cg-secscan-out/triage.md ] && printf '\n' && cat cg-secscan-out/triage.md || true; })"
+          # the compact triage section: fix tasks in full, high-confidence false positives grouped by rule
+          TRIAGE=cg-secscan-out/triage-comment.md
+          [ -f "$TRIAGE" ] || TRIAGE=cg-secscan-out/triage.md
+          BODY="$(printf '%s\n' "$MARK" && cat cg-secscan-out/report.md && { [ -f "$TRIAGE" ] && printf '\n' && cat "$TRIAGE" || true; })"
           # GitHub refuses a comment over 65,536 characters; the full report is in the artifact
           if [ ${#BODY} -gt 64000 ]; then BODY="${BODY:0:64000}"$'\n\n…cut short: the full report is in the cg-secscan-report artifact.'; fi
           PR=${{ github.event.pull_request.number }}

@@ -55,11 +55,13 @@ Scan options:
   --update-baseline    after the scan, write the baseline (like baseline update)
 
 Triage options (advisory: never changes a scan's result, sends no secrets):
-  --report <dir>       the --out folder of a scan; triage.md, triage.json and fix-tasks.md are written there
+  --report <dir>       the --out folder of a scan; triage.md, triage-comment.md, triage.json and
+                       fix-tasks.md are written there
   --max <n>            review at most n findings (default triage.max, 40); the rest are listed as not reviewed
   --all-open           also review known findings that are still open, not only new ones
   --cache <file>       reuse and keep verdicts across runs
-  --mode label|route   list likely false positives with the rest (label, default) or fold them away (route)
+  --mode label|route   list likely false positives with the rest (label, default) or fold away the
+                       high-confidence ones (route); medium-confidence ones stay listed
   --record             write .cg-secscan/triage.json and mark likely false positives in the baseline, for a
                        pull request a security reviewer approves (--approved-by, default triage.reviewer)
 
@@ -224,6 +226,8 @@ async function cmdTriage(args, log) {
   const record = !!args.flags.record;
   const skip = (why) => {
     fs.writeFileSync(path.join(dir, 'triage.md'), `### Claude triage (advisory)\n\nNot run: ${why}. Every finding above counts as real.\n`);
+    fs.rmSync(path.join(dir, 'triage-comment.md'), { force: true }); // an older run's comment would contradict this
+    fs.rmSync(path.join(dir, 'fix-tasks.md'), { force: true });
     log(`[cg-secscan] triage not run: ${why}`);
     return record ? 1 : 0;
   };
@@ -237,7 +241,8 @@ async function cmdTriage(args, log) {
   saveCache(cache, t);
   writeTriageOutputs(dir, t, { mode });
   const n = (v) => [...t.results, ...t.reused].filter((r) => r.verdict === v).length;
-  console.log(`triage: ${n('confirmed')} confirmed, ${n('unsure')} unsure, ${n('likely_false_positive')} likely false positive; ${t.results.length} reviewed now, ${t.reused.length} before${t.error ? `; stopped: ${t.error}` : ''}`);
+  const kept = [...t.results, ...t.reused].filter((r) => r.downgraded).length;
+  console.log(`triage: ${n('confirmed')} confirmed, ${n('unsure')} unsure${kept ? ` (${kept} kept from a false positive)` : ''}, ${n('likely_false_positive')} likely false positive; ${t.results.length} reviewed now, ${t.reused.length} before${t.error ? `; stopped: ${t.error}` : ''}`);
   if (record) {
     const approvedBy = args.flags['approved-by'] && args.flags['approved-by'] !== true ? args.flags['approved-by'] : cfg.reviewer || 'security review of the cg-secscan triage pull request';
     const proposed = recordTriage(root, t, { approvedBy, dueDays: loadConfig(root).dueDays });

@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import {
-  candidates, codeContext, maskLine, askClaude, runTriage, recordTriage, fixTasks, triageMarkdown, saveCache, loadVerdicts, TRIAGE_FILE,
+  candidates, codeContext, maskLine, askClaude, runTriage, recordTriage, fixTasks, triageMarkdown, saveCache, loadVerdicts, enforce,
+  writeTriageOutputs, TRIAGE_FILE, TRIAGE_VERSION, SCHEMA,
 } from '../src/triage.js';
 import { finalize } from '../src/findings.js';
 import { buildBaseline, saveBaseline, loadBaseline } from '../src/baseline.js';
@@ -29,7 +30,7 @@ function fakeClient(answer) {
   };
 }
 const reply = (v, extra = {}) => ({ model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(v) }], ...extra });
-const verdict = (v, reason = 'r') => ({ verdict: v, confidence: 'high', reason, evidence: 'line 3', fix: v === 'likely_false_positive' ? '' : 'use a placeholder' });
+const verdict = (v, reason = 'r', over = {}) => ({ verdict: v, confidence: 'high', reason, evidence: 'line 3', fix: v === 'likely_false_positive' ? '' : 'use a placeholder', residual_risk: false, ...over });
 
 const sast = (file, line, over = {}) => finalize({ tool: 'sighthound', category: 'sast', ruleId: 'sighthound/sql-injection', severity: 'critical', message: 'm', file, line, snippet: `code ${file}:${line}`, ...over });
 
@@ -149,8 +150,8 @@ test('triage: fix tasks, one per line, worst first; route mode folds false posit
   const tasks = fixTasks(tr);
   assert.deepEqual(tasks.match(/^## .*/gm), ['## 1. critical · sighthound/command-injection · a.js:8', '## 2. low · semgrep/csrf · a.js:3']);
   assert.match(tasks, /Also reported as: semgrep\/child-process/);
-  assert.match(triageMarkdown(tr, { mode: 'label' }), /#### Likely false positives \(1\), waiting for security review/);
-  assert.match(triageMarkdown(tr, { mode: 'route' }), /<details><summary>Likely false positives: 1/);
+  assert.match(triageMarkdown(tr, { mode: 'label' }), /#### Likely false positives, high confidence \(1\), waiting for security review/);
+  assert.match(triageMarkdown(tr, { mode: 'route' }), /<details><summary>Likely false positives, high confidence \(1\)/);
 });
 
 test('cli: without a key triage says so; it fails only when recording', (t) => {
@@ -162,4 +163,89 @@ test('cli: without a key triage says so; it fails only when recording', (t) => {
   assert.equal(run().status, 0);
   assert.match(fs.readFileSync(path.join(dir, 'triage.md'), 'utf8'), /Not run: no ANTHROPIC_API_KEY\. Every finding above counts as real/);
   assert.equal(run('--record').status, 1);
+});
+
+test('triage: a false positive needs no remaining risk, enforced in code', async (t) => {
+  assert.ok(SCHEMA.required.includes('residual_risk'));
+  const fp = { verdict: 'likely_false_positive', confidence: 'high', reason: 'bound with ?', evidence: '', fix: '', residualRisk: false };
+  assert.equal(enforce(fp).verdict, 'likely_false_positive');
+  assert.equal(enforce({ ...fp, residualRisk: true }).verdict, 'unsure');
+  assert.equal(enforce({ ...fp, reason: 'Mostly safe; residual risk of same-host path tampering.' }).verdict, 'unsure');
+  assert.equal(enforce({ ...fp, reason: 'There is no residual risk: the value is a constant.' }).verdict, 'likely_false_positive');
+  assert.equal(enforce({ ...fp, confidence: 'low' }).verdict, 'unsure');
+  assert.match(enforce({ ...fp, residualRisk: true }).downgraded, /kept as unsure: the review noted remaining risk/);
+  assert.equal(enforce({ ...fp, verdict: 'confirmed', residualRisk: true }).verdict, 'confirmed');
+  const dir = repo(t);
+  const f = sast('app.py', 7);
+  const v = await askClaude(fakeClient(() => reply(verdict('likely_false_positive', 'allow-listed', { residual_risk: true }))), { model: 'm', effort: 'high' }, f, codeContext(dir, f));
+  assert.equal(v.verdict, 'unsure');
+  assert.equal(v.v, TRIAGE_VERSION);
+  const tasks = fixTasks({ results: [{ ...pick7(f), ...v }], reused: [] });
+  assert.match(tasks, /kept as unsure/, 'the developer sees why it was not dismissed');
+});
+const pick7 = (f) => ({ fingerprint: f.fingerprint, tool: f.tool, ruleId: f.ruleId, severity: f.severity, file: f.file, line: f.line });
+
+test('triage: callers and definitions elsewhere in the same file are sent too, secrets still hidden', (t) => {
+  const dir = tmp(t);
+  const pad = (n) => Array.from({ length: n }, (_, i) => `# filler ${i}`);
+  const src = [
+    'import requests',                                   // 1
+    'from .config import ALLOWED_HOSTS',                  // 2
+    `SECRET = "${'eyJ'}hbGciOiJIUzI1NiJ9.${'eyJ'}zdWIiOiIxMjM0NTY3ODkwIn0.c2lnbmF0dXJlc2lnbmF0dXJl"`, // 3
+    ...pad(80),                                           // 4-83
+    'def _probe(base_url, path):',                        // 84
+    '    return requests.get(base_url + path, timeout=5)',// 85
+    ...pad(120),                                          // 86-205
+    "@bp.route('/test', methods=['POST'])",               // 206
+    'def test_connection():',                             // 207
+    '    body = request.get_json()',                      // 208
+    '    url = body["baseUrl"]',                          // 209
+    ...pad(10),                                           // 210-219
+    '    r = _probe(url, "/health")',                     // 220
+    '    return r.text[:300]',                            // 221
+  ];
+  fs.writeFileSync(path.join(dir, 'svc.py'), src.join('\n'));
+  const ctx = codeContext(dir, sast('svc.py', 85, { ruleId: 'semgrep/ssrf' }), new Set([3]));
+  assert.ok(ctx.end < 206, 'the caller is outside the window around the finding');
+  assert.match(ctx.related, /a call to _probe\(\)/);
+  assert.match(ctx.related, /220 \| {5}r = _probe\(url, "\/health"\)/);
+  assert.match(ctx.related, /a call to _probe\(\), the function with the flagged lines, in test_connection\(\)/);
+  assert.match(ctx.related, /209 \| {5}url = body\["baseUrl"\]/, 'the source of the value is shown');
+  assert.match(ctx.related, /206 \| @bp\.route/, 'the caller\'s route is shown');
+  assert.match(ctx.related, /where requests is defined/);
+  assert.doesNotMatch(`${ctx.text}\n${ctx.related}`, /eyJhbGci/);
+  const capped = codeContext(dir, sast('svc.py', 85), new Set(), { related: 5 });
+  assert.equal(capped.relatedLines, 5, 'the related lines are capped');
+  assert.equal(codeContext(dir, sast('svc.py', 85), new Set(), { related: 0 }).related, '');
+});
+
+test('triage: cached verdicts from an older version are reviewed again; the committed record is kept', (t) => {
+  const dir = repo(t);
+  const cache = path.join(dir, 'cache.json');
+  fs.writeFileSync(cache, JSON.stringify({ findings: { old: { verdict: 'confirmed' }, cur: { verdict: 'confirmed', v: TRIAGE_VERSION } } }));
+  fs.mkdirSync(path.join(dir, '.cg-secscan'), { recursive: true });
+  fs.writeFileSync(path.join(dir, TRIAGE_FILE), JSON.stringify({ findings: { rec: { verdict: 'likely_false_positive' } } }));
+  assert.deepEqual([...loadVerdicts(dir, cache).keys()].sort(), ['cur', 'rec']);
+});
+
+test('triage: compact comment and route mode keep medium-confidence false positives in view', (t) => {
+  const r = (line, ruleId, v, confidence = 'high') => ({ fingerprint: `${line}${ruleId}`, tool: 't', ruleId, severity: 'high', file: 'a.py', line, ...verdict(v, `reason ${line} `.repeat(30)), confidence });
+  const results = [r(1, 'x/confirmed', 'confirmed'), r(2, 'x/maybe', 'unsure', 'low')];
+  for (let i = 0; i < 60; i++) results.push(r(100 + i, i % 2 ? 'sighthound/sql-injection' : 'semgrep/tainted-sql', 'likely_false_positive'));
+  results.push(r(9, 'semgrep/path', 'likely_false_positive', 'medium'));
+  const tr = { model: 'm', results, reused: [], notSent: [], overLimit: [], unreviewed: [] };
+  const full = triageMarkdown(tr, { mode: 'label' });
+  const short = triageMarkdown(tr, { mode: 'label', compact: true });
+  assert.ok(short.length < full.length / 3, `compact is short: ${short.length} vs ${full.length}`);
+  assert.match(short, /\| `sighthound\/sql-injection` \| 30 \| a\.py:101, a\.py:103/);
+  assert.match(short, /#### Fix these \(1\)[\s\S]*Fix: use a placeholder/, 'fix tasks stay in full');
+  assert.match(short, /medium confidence: the reviewer checks these first \(1\)[\s\S]*a\.py:9/);
+  assert.match(short, /1 to fix · 1 unsure \(treat as real\) · 61 likely false positive \(60 high, 1 medium confidence\)/);
+  const route = triageMarkdown(tr, { mode: 'route' });
+  const folded = route.slice(route.indexOf('<details>'));
+  assert.ok(route.indexOf('a.py:9') < route.indexOf('<details>'), 'medium confidence is not folded away');
+  assert.match(folded, /a\.py:100/);
+  const dir = tmp(t);
+  writeTriageOutputs(dir, tr, { mode: 'label' });
+  assert.equal(fs.readFileSync(path.join(dir, 'triage-comment.md'), 'utf8'), short);
 });
