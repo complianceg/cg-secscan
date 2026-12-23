@@ -1,0 +1,31 @@
+# Drop this in at .github/workflows/security-triage.yml next to security.yml.
+#
+# Once a week, or when started from the Actions tab, Claude reviews every open code finding it has not
+# reviewed before and opens one pull request that marks the likely false positives `false-positive`.
+# Merging it is the approval, so before turning this on:
+#   - put the security reviewer in CODEOWNERS for /.cg-secscan/ and require their review on the branch
+#   - Settings > Actions > General: allow GitHub Actions to create and approve pull requests
+#   - add the ANTHROPIC_API_KEY secret (code near each code finding is sent to the Claude API; secrets are not)
+
+name: security triage
+
+on:
+  schedule:
+    - cron: '0 7 * * 1'      # Mondays, 07:00 UTC, on the default branch
+  workflow_dispatch:
+    inputs:
+      max:
+        description: Most findings to review in this run
+        default: '200'
+
+jobs:
+  decisions:
+    uses: complianceg/cg-secscan/.github/workflows/triage-decisions.yml@v0.3.0
+    permissions:
+      contents: write
+      pull-requests: write
+    secrets:
+      anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+    with:
+      max: ${{ inputs.max || '200' }}
+      reviewer: ''           # e.g. your-org/security-team

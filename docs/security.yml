@@ -40,7 +40,10 @@ jobs:
       # (fine-grained PAT or GitHub App token, Contents:read on cg-secscan only) and every
       # repo inherits it. Drop these two lines if cg-secscan is ever made public.
       cg-secscan-token: ${{ secrets.CG_SECSCAN_TOKEN }}
+      # For triage: Claude sorts new code findings into fix-these and likely false positives (advisory).
+      anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
     with:
+      triage: true
       scope: ${{ github.event_name == 'schedule' && 'full' || inputs.scope || 'changed' }}
       additional: ${{ inputs.additional || false }}
     # Optional inputs, all defaulted -- add under `with:` only if you need them:

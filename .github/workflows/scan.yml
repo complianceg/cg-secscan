@@ -59,7 +59,20 @@ on:
         description: subdirectory to scan
         type: string
         default: '.'
+      triage:
+        description: >-
+          after the scan, Claude reads the code around each new code finding and sorts it into fix-these,
+          unsure and likely false positives (advisory: never changes the result; needs anthropic-api-key)
+        type: boolean
+        default: false
+      triage-max:
+        description: most findings Claude reviews in one run (default triage.max in .cg-secscan.json, 40)
+        type: string
+        default: ''
     secrets:
+      anthropic-api-key:
+        description: Claude API key, for triage. Code near each code finding is sent to the Claude API; secrets are not.
+        required: false
       cg-secscan-token:
         description: >-
           Token with read access to complianceg/cg-secscan. REQUIRED while this repo is
@@ -184,6 +197,41 @@ jobs:
           [ -f "$GITHUB_WORKSPACE/cg-secscan-out/report.md" ] || echo "cg-secscan could not scan; see the log of this step." > "$GITHUB_WORKSPACE/cg-secscan-out/report.md"
           cat "$GITHUB_WORKSPACE/cg-secscan-out/report.md" >> "$GITHUB_STEP_SUMMARY"
 
+      # Advisory: nothing in these steps can change the verdict below. Verdicts are kept in the Actions cache,
+      # so each finding is reviewed once across this repo's runs.
+      - name: restore triage verdicts
+        if: inputs.triage
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: cg-secscan-out/triage-cache.json
+          key: cg-secscan-triage-${{ github.run_id }}
+          restore-keys: cg-secscan-triage-
+
+      - name: triage (Claude, advisory)
+        if: inputs.triage
+        continue-on-error: true
+        timeout-minutes: 20
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key }}
+          MAX: ${{ inputs.triage-max }}
+        run: |
+          OUT="$GITHUB_WORKSPACE/cg-secscan-out"
+          (cd "$CG_TOOL" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
+          ARGS=(triage --report "$OUT" --cache "$OUT/triage-cache.json")
+          [ -n "$MAX" ] && ARGS+=(--max "$MAX")
+          node "$CG_TOOL/bin/cg-secscan.js" "${ARGS[@]}" || echo "::warning::triage did not finish; every finding counts as real"
+          if [ -f "$OUT/triage.md" ]; then cat "$OUT/triage.md" >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: save triage verdicts
+        if: inputs.triage && hashFiles('cg-secscan-out/triage-cache.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: cg-secscan-out/triage-cache.json
+          key: cg-secscan-triage-${{ github.run_id }}
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -196,7 +244,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           MARK="<!-- cg-secscan-report -->"
-          BODY="$(printf '%s\n' "$MARK" && cat cg-secscan-out/report.md)"
+          BODY="$(printf '%s\n' "$MARK" && cat cg-secscan-out/report.md && { [ -f cg-secscan-out/triage.md ] && printf '\n' && cat cg-secscan-out/triage.md || true; })"
+          # GitHub refuses a comment over 65,536 characters; the full report is in the artifact
+          if [ ${#BODY} -gt 64000 ]; then BODY="${BODY:0:64000}"$'\n\n…cut short: the full report is in the cg-secscan-report artifact.'; fi
           PR=${{ github.event.pull_request.number }}
           EXISTING=$(gh api "repos/${{ github.repository }}/issues/$PR/comments" --paginate --jq ".[] | select(.body | startswith(\"$MARK\")) | .id" | head -1)
           if [ -n "$EXISTING" ]; then

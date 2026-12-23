@@ -29,6 +29,9 @@ export const DEFAULTS = {
   // configs: [] picks rule packs for the languages found (see suggestedSemgrep)
   semgrep: { configs: [], extraArgs: [] },
   gitleaks: { history: { local: false, ci: true } },
+  // Claude triage (cg-secscan triage): advisory. mode "label" lists likely false positives with the rest; "route"
+  // folds them away for the security reviewer. reviewer is recorded as approved-by on what a triage PR marks.
+  triage: { model: 'claude-opus-5-5', effort: 'high', max: 40, mode: 'label', reviewer: '' },
   supplyChain: { registryMetadata: { local: false, ci: true }, allowedRegistryHosts: ['registry.npmjs.org'] },
 };
 

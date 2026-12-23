@@ -1,0 +1,187 @@
+# Reusable workflow: Claude triage of everything still open, proposed as one pull request.
+#
+#   jobs:
+#     decisions:
+#       uses: complianceg/cg-secscan/.github/workflows/triage-decisions.yml@v0.3.0
+#       permissions:
+#         contents: write          # to push the branch with the proposed decisions
+#         pull-requests: write     # to open the pull request
+#       secrets:
+#         anthropic-api-key: ${{ secrets.ANTHROPIC_API_KEY }}
+#
+# Runs a full scan of the branch it is started on, records what it finds in the baseline, has Claude
+# review every open code finding not reviewed before, and opens a pull request that marks the likely
+# false positives `false-positive`. Merging that pull request is the approval: protect the branch and
+# put a security reviewer in CODEOWNERS for .cg-secscan/. Nothing is closed without it.
+#
+# The repository (or organization) must allow it: Settings > Actions > General > "Allow GitHub Actions
+# to create and approve pull requests".
+
+name: cg-secscan triage decisions
+
+on:
+  workflow_call:
+    inputs:
+      cg-secscan-ref:
+        description: cg-secscan git ref to run (defaults to the ref this workflow was called at)
+        type: string
+        default: ''
+      max:
+        description: most findings Claude reviews in this run; the rest wait for the next run
+        type: string
+        default: '200'
+      reviewer:
+        description: GitHub user or team (org/team) asked to review the pull request
+        type: string
+        default: ''
+      working-directory:
+        description: subdirectory to scan
+        type: string
+        default: '.'
+    secrets:
+      anthropic-api-key:
+        description: Claude API key. Code near each code finding is sent to the Claude API; secrets are not.
+        required: true
+      cg-secscan-token:
+        description: only while complianceg/cg-secscan is private (see scan.yml)
+        required: false
+
+jobs:
+  decisions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    concurrency:
+      group: cg-secscan-triage-decisions-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: checkout caller
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0        # full history for gitleaks
+
+      - name: find this workflow's own version
+        id: self
+        env:
+          REF: ${{ inputs.cg-secscan-ref || job.workflow_sha }}
+        run: |
+          [ -n "$REF" ] || { echo "::error::cannot tell which version of cg-secscan to run: pass cg-secscan-ref"; exit 1; }
+          echo "ref=$REF" >> "$GITHUB_OUTPUT"
+
+      - name: checkout cg-secscan
+        uses: actions/checkout@v4
+        with:
+          repository: complianceg/cg-secscan
+          ref: ${{ steps.self.outputs.ref }}
+          path: .cg-secscan-tool
+          token: ${{ secrets.cg-secscan-token || github.token }}
+          persist-credentials: false
+
+      - name: move cg-secscan out of the scanned folder
+        id: tool
+        run: |
+          mv .cg-secscan-tool "$RUNNER_TEMP/cg-secscan-tool"
+          echo "CG_TOOL=$RUNNER_TEMP/cg-secscan-tool" >> "$GITHUB_ENV"
+          echo "tools-hash=$(sha256sum "$RUNNER_TEMP/cg-secscan-tool/tools.json" | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: semgrep and pip-audit
+        run: |
+          pip install --quiet "$(node -p "require(process.env.CG_TOOL + '/tools.json').semgrep.pip")" \
+            "$(node -p "require(process.env.CG_TOOL + '/tools.json')['pip-audit'].pip")"
+
+      - name: restore sighthound
+        id: sh-cache
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cargo/bin/sighthound
+          key: sighthound-${{ steps.tool.outputs.tools-hash }}-${{ runner.os }}
+
+      - name: build sighthound
+        id: sh-build
+        if: steps.sh-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          TAG="$(node -p "require(process.env.CG_TOOL + '/tools.json').sighthound.version")"
+          cargo install --locked --git https://github.com/Corgea/Sighthound --tag "$TAG" sighthound \
+            || cargo install --git https://github.com/Corgea/Sighthound --tag "$TAG" sighthound
+
+      - name: save sighthound
+        if: steps.sh-build.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo/bin/sighthound
+          key: sighthound-${{ steps.tool.outputs.tools-hash }}-${{ runner.os }}
+
+      - name: pinned binaries and the Claude SDK
+        run: |
+          node "$CG_TOOL/bin/cg-secscan.js" tools install
+          (cd "$CG_TOOL" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund --loglevel=error)
+
+      # a baseline written from an incomplete scan would drop what the missing scanner sees
+      - name: full scan, record the baseline
+        working-directory: ${{ inputs.working-directory }}
+        run: |
+          OUT="$GITHUB_WORKSPACE/cg-secscan-out"
+          node "$CG_TOOL/bin/cg-secscan.js" scan --ci --quiet --scope full --update-baseline --out "$OUT" > /dev/null || true
+          node -e "
+            const r = require(process.argv[1]);
+            if (r.incomplete.length) { console.log('::error::the scan is incomplete: ' + r.incomplete.map((x) => x.tool + ' (' + x.why + ')').join('; ')); process.exit(1); }
+          " "$OUT/report.json"
+
+      - name: restore triage verdicts
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: cg-secscan-out/triage-cache.json
+          key: cg-secscan-triage-${{ github.run_id }}
+          restore-keys: cg-secscan-triage-
+
+      - name: triage (Claude)
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.anthropic-api-key }}
+          MAX: ${{ inputs.max }}
+        run: |
+          OUT="$GITHUB_WORKSPACE/cg-secscan-out"
+          node "$CG_TOOL/bin/cg-secscan.js" triage --report "$OUT" --cache "$OUT/triage-cache.json" --all-open --record --max "$MAX"
+          cat "$OUT/triage.md" >> "$GITHUB_STEP_SUMMARY"
+
+      # kept on the default branch, so pull request runs reuse these verdicts too
+      - name: save triage verdicts
+        if: always() && hashFiles('cg-secscan-out/triage-cache.json') != ''
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: cg-secscan-out/triage-cache.json
+          key: cg-secscan-triage-${{ github.run_id }}
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cg-secscan-triage
+          path: cg-secscan-out/
+
+      - name: open the pull request
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.ref_name }}
+          REVIEWER: ${{ inputs.reviewer }}
+        run: |
+          git add .cg-secscan/baseline.json .cg-secscan/triage.json
+          if git diff --cached --quiet; then echo "nothing to propose"; exit 0; fi
+          BRANCH="cg-secscan/triage-$(date -u +%Y%m%d-%H%M%S)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git commit -q -m "cg-secscan: triage decisions for review"
+          git push -q origin "$BRANCH"
+          ARGS=(--base "$BASE" --head "$BRANCH" --title "Security triage: decisions for review" --body-file "$GITHUB_WORKSPACE/cg-secscan-out/decisions.md")
+          [ -n "$REVIEWER" ] && ARGS+=(--reviewer "$REVIEWER")
+          gh pr create "${ARGS[@]}"

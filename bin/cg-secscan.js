@@ -15,6 +15,7 @@ import { installHook, uninstallHook } from '../src/hook.js';
 import { npmLockDiff } from '../src/deps.js';
 import { dojoSettings, uploadReport } from '../src/defectdojo.js';
 import { releaseCheck } from '../src/release.js';
+import { runTriage, saveCache, writeTriageOutputs, recordTriage, decisionsMarkdown } from '../src/triage.js';
 
 const HELP = `cg-secscan ${CG_SECSCAN_VERSION} — SAST + secrets + supply chain, one report, fingerprinted baseline.
 
@@ -27,6 +28,7 @@ Usage:
   cg-secscan baseline set [filters] [changes]   give findings an owner, a due date or another status
   cg-secscan upload [path] --report <dir>          send a full scan to DefectDojo (--product <name>)
   cg-secscan release-check [path] --report <dir>   exit 1 if secrets, new or overdue findings should stop a release
+  cg-secscan triage [path] --report <dir>   Claude reads the code around new code findings; advisory (ANTHROPIC_API_KEY)
   cg-secscan deps [path] [--since ref]  lockfile diff (added/changed/removed, install scripts, odd hosts)
   cg-secscan tools [status|install [name…]]
   cg-secscan hook [install|uninstall] [path]
@@ -52,6 +54,15 @@ Scan options:
   --quiet              suppress progress on stderr
   --update-baseline    after the scan, write the baseline (like baseline update)
 
+Triage options (advisory: never changes a scan's result, sends no secrets):
+  --report <dir>       the --out folder of a scan; triage.md, triage.json and fix-tasks.md are written there
+  --max <n>            review at most n findings (default triage.max, 40); the rest are listed as not reviewed
+  --all-open           also review known findings that are still open, not only new ones
+  --cache <file>       reuse and keep verdicts across runs
+  --mode label|route   list likely false positives with the rest (label, default) or fold them away (route)
+  --record             write .cg-secscan/triage.json and mark likely false positives in the baseline, for a
+                       pull request a security reviewer approves (--approved-by, default triage.reviewer)
+
 Baseline filters, combined with "and":
   --id a,b   --tool <name>   --rule <id>   --path <glob>   --severity <sev>
   --overdue  --unowned       --with-status <status>
@@ -61,13 +72,14 @@ Baseline changes:
 
 Environment:
   DEFECTDOJO_URL, DEFECTDOJO_TOKEN   for upload; not needed for a dashboard started with scripts/dashboard.mjs
+  ANTHROPIC_API_KEY       for triage
   CG_SECSCAN_DEBUG        set to 1 to see where an error came from
   CG_SECSCAN_TOOLS_DIR    where downloaded binaries live (default ~/.cg-secscan/bin)
 `;
 
 const FILTER_FLAGS = ['id', 'tool', 'rule', 'path', 'severity', 'with-status'];
 const CHANGE_FLAGS = ['status', 'owner', 'due', 'reason', 'approved-by'];
-const VALUE_FLAGS = ['only', 'skip', 'scope', 'base', 'fail-on', 'format', 'out', 'since', 'time-limit', 'report', 'product', ...FILTER_FLAGS, ...CHANGE_FLAGS];
+const VALUE_FLAGS = ['only', 'skip', 'scope', 'base', 'fail-on', 'format', 'out', 'since', 'time-limit', 'report', 'product', 'max', 'cache', 'mode', ...FILTER_FLAGS, ...CHANGE_FLAGS];
 
 function parseArgs(argv) {
   const args = { _: [], flags: {} };
@@ -105,6 +117,7 @@ async function main() {
     case 'baseline': return cmdBaseline(args, log);
     case 'upload': return cmdUpload(args);
     case 'release-check': return cmdRelease(args);
+    case 'triage': return cmdTriage(args, log);
     case 'deps': return cmdDeps(args);
     case 'tools': return cmdTools(args, log);
     case 'hook': return cmdHook(args);
@@ -196,6 +209,42 @@ async function cmdInit(args, log) {
   if (args.flags.hook) { const h = installHook(root); log(`[cg-secscan] hook ${h.action}: ${h.file}`); }
   log(`[cg-secscan] commit ${CONFIG_FILE} and ${STATE_DIR}/ to share the baseline with CI.`);
   return 0;
+}
+
+async function cmdTriage(args, log) {
+  const root = resolveRoot(args._[0]);
+  if (!args.flags.report || args.flags.report === true) throw new Error('give --report <dir>: the --out folder of a scan');
+  const dir = path.resolve(args.flags.report);
+  const report = readJson(path.join(dir, 'report.json'));
+  const cfg = loadConfig(root).triage;
+  const mode = args.flags.mode || cfg.mode;
+  if (!['label', 'route'].includes(mode)) throw new Error('--mode is label or route');
+  const max = args.flags.max === undefined ? cfg.max : Number(args.flags.max);
+  if (!(max >= 0)) throw new Error('--max needs a number');
+  const record = !!args.flags.record;
+  const skip = (why) => {
+    fs.writeFileSync(path.join(dir, 'triage.md'), `### Claude triage (advisory)\n\nNot run: ${why}. Every finding above counts as real.\n`);
+    log(`[cg-secscan] triage not run: ${why}`);
+    return record ? 1 : 0;
+  };
+  if (!process.env.ANTHROPIC_API_KEY) return skip('no ANTHROPIC_API_KEY');
+  let Anthropic;
+  try { ({ default: Anthropic } = await import('@anthropic-ai/sdk')); } catch { return skip('the Anthropic SDK is not installed (npm ci in the cg-secscan folder)'); }
+  const client = new Anthropic({ maxRetries: 4 });
+  const isFatal = (e) => e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError || e instanceof Anthropic.NotFoundError;
+  const cache = args.flags.cache && args.flags.cache !== true ? path.resolve(args.flags.cache) : null;
+  const t = await runTriage(root, report, { client, isFatal, model: cfg.model, effort: cfg.effort, max, allOpen: !!args.flags['all-open'], cacheFile: cache, log });
+  saveCache(cache, t);
+  writeTriageOutputs(dir, t, { mode });
+  const n = (v) => [...t.results, ...t.reused].filter((r) => r.verdict === v).length;
+  console.log(`triage: ${n('confirmed')} confirmed, ${n('unsure')} unsure, ${n('likely_false_positive')} likely false positive; ${t.results.length} reviewed now, ${t.reused.length} before${t.error ? `; stopped: ${t.error}` : ''}`);
+  if (record) {
+    const approvedBy = args.flags['approved-by'] && args.flags['approved-by'] !== true ? args.flags['approved-by'] : cfg.reviewer || 'security review of the cg-secscan triage pull request';
+    const proposed = recordTriage(root, t, { approvedBy, dueDays: loadConfig(root).dueDays });
+    fs.writeFileSync(path.join(dir, 'decisions.md'), decisionsMarkdown(t, proposed, { newlyKnown: report.counts?.new || 0, reviewer: cfg.reviewer }));
+    console.log(`recorded: ${proposed.length} marked false-positive for review`);
+  }
+  return t.error && record ? 1 : 0;
 }
 
 async function cmdBaseline(args, log) {

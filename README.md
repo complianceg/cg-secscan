@@ -20,7 +20,8 @@ run on full scans (or with `--additional`), for review only, and never fail a bu
 | Supply chain | built-in lockfile diff | new packages with install scripts, unusual registry hosts, git URLs, fresh publishes |
 | Judgment | Claude Code plugin | confirms or dismisses each finding by reading code; checks `.cg-secscan/invariants.md` |
 
-Zero runtime dependencies. Node 20+. Binaries are pinned by version and SHA-256 in
+Zero runtime dependencies for scanning; only the optional triage step installs one, the Anthropic
+SDK, pinned in `package-lock.json`. Node 20+. Binaries are pinned by version and SHA-256 in
 [`tools.json`](tools.json) and verified before install.
 
 ## Quick start
@@ -183,6 +184,38 @@ It installs Semgrep, fetches the pinned binaries, builds Sighthound once for ful
 runs `cg-secscan scan --ci`, writes the report to the job summary, updates one PR comment in
 place, uploads `report.md`, `report.json` and `results.sarif`, and fails the job on new
 findings above the threshold. Pin the tag.
+
+## Triage with Claude
+
+Scanners report many things that are not real problems. Triage sorts them before a developer
+spends time on them: Claude reads the code around each new code finding and answers one of
+
+| Verdict | Goes to | Means |
+|---|---|---|
+| confirmed | the developer, in the PR comment and `fix-tasks.md` | a plausible attack path, with evidence and the smallest fix |
+| unsure | the developer, as real | the code shown does not settle it |
+| likely false positive | the security reviewer | Claude names the guard that makes it safe |
+
+It is advisory. Blocking is decided by the scanners alone, and triage closes nothing: a likely
+false positive becomes `false-positive` only when a security reviewer merges the triage pull
+request (`docs/triage-decisions.yml`, weekly or on demand), which records Claude's reason and the
+approver in the baseline. Each finding is reviewed once; a changed line is a new finding and is
+reviewed again. Code that tries to talk the reviewer into a dismissal is never dismissed.
+
+Turn it on with `triage: true` and an `anthropic-api-key` secret (see `docs/security.yml`).
+What is sent to the Claude API: about 100 lines around each code finding. Not sent: secret
+findings, package advisories, files that usually hold credentials (`.env`, keys), lines flagged
+as secrets, and key-like strings, which are masked. Settings in `.cg-secscan.json`:
+
+```json
+"triage": { "model": "claude-opus-5-5", "effort": "high", "max": 40, "mode": "label", "reviewer": "" }
+```
+
+`mode: "label"` lists likely false positives with everything else, for a trial period in which the
+reviewer checks Claude's calls; `"route"` folds them away once that has shown they can be trusted.
+Locally: `ANTHROPIC_API_KEY=... cg-secscan triage --report <the scan's --out folder>`
+(after `npm ci` in the cg-secscan folder, which installs the Claude SDK; the scanner itself has no
+dependencies).
 
 ## Claude Code plugin
 
