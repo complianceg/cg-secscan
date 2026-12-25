@@ -42,7 +42,7 @@ It runs in four places, and the threshold is different in each:
 bin/ src/          the tool: CLI and the six scanner adapters
 .github/workflows/ the reusable CI workflow other repos call
 plugin/            the Claude Code plugin (/cg-secscan and its triage agent)
-tests/             36 tests
+tests/             39 tests
 docs/security.yml  the one CI file you add by hand; drop it in .github/workflows/
 docs/GUIDE.md      this file
 ```
@@ -52,7 +52,7 @@ because `npx github:complianceg/cg-secscan` and `uses: complianceg/cg-secscan/..
 from there.
 
 This is a complete, self-contained copy owned and hosted by `complianceg`; it points at no
-upstream repository and no one will push changes to it. The test suite (36 tests) passes as
+upstream repository and no one will push changes to it. The test suite (39 tests) passes as
 shipped — `npm test`.
 
 Two things in the box to be aware of:
@@ -79,11 +79,11 @@ pipeline that uses it. To cut a new version: bump `version` in `package.json`, u
 `uses:` line in `docs/security.yml`, then
 
 ```bash
-npm test                               # 36 tests, no network needed
-git tag v0.2.5 && git push --tags      # the NEXT tag, not the current one
+npm test                               # 39 tests, no network needed
+git tag v0.2.6 && git push --tags      # the NEXT tag, not the current one
 ```
 
-Consumers do not move until someone bumps their `@v0.2.4` by hand — which is the point.
+Consumers do not move until someone bumps their `@v0.2.5` by hand — which is the point.
 
 **Visibility is public, so access needs nothing.** The workflow falls back to each
 caller's own built-in `GITHUB_TOKEN`, and any repository in any organisation can call it.

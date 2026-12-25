@@ -67,7 +67,15 @@ function resolveRoot(p) {
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
-  const cmd = args._[0] && !args._[0].includes(path.sep) && !args._[0].includes('/') && !exists(args._[0]) ? args._.shift() : 'scan';
+  // A subcommand name wins over a path of the same name. It used to lose: the check was
+  // "not an existing path", so in any repository with a directory called tools/ (or scan/,
+  // deps/, init/ ...) "cg-secscan tools install" silently became "scan ./tools". In CI that
+  // meant gitleaks and osv-scanner were never installed, and the run reported them skipped
+  // under a green tick. To scan a directory that shares a command's name, say so: "scan tools".
+  const COMMANDS = new Set(['scan', 'init', 'baseline', 'deps', 'tools', 'hook', 'detect', 'help', 'version']);
+  const first = args._[0];
+  const cmd = first && COMMANDS.has(first) ? args._.shift()
+    : (first && !first.includes(path.sep) && !first.includes('/') && !exists(first) ? args._.shift() : 'scan');
   const quiet = !!args.flags.quiet;
   const log = quiet ? () => {} : (m) => console.error(m);
 

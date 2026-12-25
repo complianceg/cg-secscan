@@ -86,7 +86,7 @@ In config, with an expiry so accepted risk comes back for review:
 on: [push, pull_request]
 jobs:
   security:
-    uses: complianceg/cg-secscan/.github/workflows/scan.yml@v0.2.4
+    uses: complianceg/cg-secscan/.github/workflows/scan.yml@v0.2.5
     permissions:
       contents: read
       pull-requests: write
