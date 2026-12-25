@@ -6,7 +6,7 @@ import { detectRepo } from './detect.js';
 import { selectAdapters } from './adapters/index.js';
 import { finalize, inlineSuppression, configSuppression, applyExcludes, meetsThreshold, sortFindings } from './findings.js';
 import { loadBaseline, applyBaseline, resolvedSince } from './baseline.js';
-import { npmLockDiff, registryMeta } from './deps.js';
+import { lockDiff, registryMeta } from './deps.js';
 import { dedupeSupplyChain } from './supplychain.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -75,9 +75,9 @@ export async function runScan(root, {
   // supply-chain diff since the baseline commit
   const deps = [];
   const wantRegistry = mode === 'ci' ? config.supplyChain?.registryMetadata?.ci : config.supplyChain?.registryMetadata?.local;
-  for (const lockAbs of detect.lockfiles.npm) {
+  for (const lockAbs of [...detect.lockfiles.npm, ...detect.lockfiles.yarn]) {
     try {
-      const d = npmLockDiff(root, lockAbs, baseline.commit, { allowedHosts: config.supplyChain?.allowedRegistryHosts });
+      const d = lockDiff(root, lockAbs, baseline.commit, { allowedHosts: config.supplyChain?.allowedRegistryHosts });
       if (wantRegistry) {
         for (const p of [...d.added, ...d.changed].slice(0, 40)) {
           const m = await registryMeta(p.name, p.version);

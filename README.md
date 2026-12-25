@@ -86,7 +86,7 @@ In config, with an expiry so accepted risk comes back for review:
 on: [push, pull_request]
 jobs:
   security:
-    uses: complianceg/cg-secscan/.github/workflows/scan.yml@v0.2.3
+    uses: complianceg/cg-secscan/.github/workflows/scan.yml@v0.2.4
     permissions:
       contents: read
       pull-requests: write
@@ -112,7 +112,7 @@ Set `CG_SECSCAN_HOME` to a local checkout to run from source instead of `npx`.
 ## Commands
 
 ```
-cg-secscan scan [path] [--ci|--hook] [--changed[=ref]] [--only a,b]   # adapters: sighthound semgrep npm-audit osv-scanner pip-audit gitleaks [--fail-on sev] [--no-baseline] [--format text|md|json|sarif] [--out dir]
+cg-secscan scan [path] [--ci|--hook] [--changed[=ref]] [--only a,b]   # adapters: sighthound semgrep npm-audit osv-scanner pip-audit gitleaks [--fail-on sev] [--no-baseline] [--format text|md|json|sarif|ocsf] [--out dir]
 cg-secscan init [path] [--hook]
 cg-secscan baseline update|show
 cg-secscan deps [--since ref]
@@ -140,6 +140,16 @@ with its SHA-256. Register it in `src/adapters/index.js`.
   passes as a clean one. `failOnToolError: false` in `.cg-secscan.json` overrides it per repo while an
   upstream bug is open. Known: Sighthound 1.0 panics on Linux in repos with a nested `.gitignore`
   (`ignore` crate, "path is expected to be under the root"); Windows is unaffected.
+- The lockfile diff reads `package-lock.json` and `yarn.lock`. For yarn it cannot report
+  **install scripts**: npm records `hasInstallScript` in the lockfile and yarn does not, so
+  that flag is unavailable rather than clean, and the report says so on every yarn run. Yarn
+  Berry additionally does not record a registry host, so `registry-host` cannot fire there.
+  Advisory scanning is unaffected — `osv-scanner` reads yarn lockfiles directly.
+- `--format ocsf` writes newline-delimited OCSF 1.10.0 **Vulnerability Finding (2002)**
+  events, one per finding, for ingestion into a SIEM. Secrets and SAST findings are emitted
+  as 2002 too, with the layer in `unmapped.category`, so a consumer decodes one class rather
+  than three. **Snippets are never emitted** — a gitleaks snippet can contain the matched
+  credential, and these events reach a wider audience than the repository does.
 - No SARIF upload to GitHub Code Scanning by default: it needs Advanced Security on private
   repos. The SARIF file is produced anyway for anything that reads it.
 - The fixture in `fixtures/node-vuln` is synthetic and intentionally vulnerable; its secret

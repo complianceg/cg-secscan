@@ -40,6 +40,7 @@ export function toMarkdown(r, { maxPerSection = 60 } = {}) {
       if (d.error) { L.push(`- ${d.lockfile}: error ${d.error}`); continue; }
       L.push(`**${d.lockfile}** (${d.total} packages${d.since ? `, since ${String(d.since).slice(0, 8)}` : ', no baseline commit'}): +${d.added.length} added, ~${d.changed.length} changed, -${d.removed.length} removed`);
       for (const fl of d.flags) L.push(`- ⚠️ ${fl.kind}: \`${fl.package}@${fl.version}\` — ${fl.detail}`);
+      for (const lim of d.limitations || []) L.push(`- ℹ️ ${lim}`);
       const show = [...d.added.map((p) => `+ ${p.name}@${p.version}${p.dev ? ' (dev)' : ''}${p.meta?.ageDays != null ? `, ${p.meta.ageDays}d old` : ''}`),
         ...d.changed.map((p) => `~ ${p.name} ${p.from} → ${p.version}`)].slice(0, 30);
       if (show.length) { L.push('```'); L.push(...show); L.push('```'); }

@@ -8,10 +8,11 @@ import { selectAdapters } from '../src/adapters/index.js';
 import { runScan, CG_SECSCAN_VERSION } from '../src/scan.js';
 import { toMarkdown, toText } from '../src/report.js';
 import { toSarif } from '../src/sarif.js';
+import { toOcsf } from '../src/ocsf.js';
 import { loadBaseline, saveBaseline, buildBaseline } from '../src/baseline.js';
 import { installTool, toolStatus, toolsDir, MANIFEST } from '../src/tools.js';
 import { installHook, uninstallHook } from '../src/hook.js';
-import { npmLockDiff } from '../src/deps.js';
+import { lockDiff, diffableLockfiles } from '../src/deps.js';
 
 const HELP = `cg-secscan ${CG_SECSCAN_VERSION} — SAST + secrets + supply chain, one report, fingerprinted baseline.
 
@@ -32,7 +33,9 @@ Scan options:
   --only a,b           run only these adapters (sighthound, semgrep, npm-audit, osv-scanner, pip-audit, gitleaks)
   --fail-on <sev>      override threshold: critical|high|medium|low|info|none
   --no-baseline        report everything as new
-  --format md|text|json|sarif   stdout format (default: text locally, md in --ci)
+  --format md|text|json|sarif|ocsf
+                        stdout format (default: text locally, md in --ci).
+                        ocsf = newline-delimited OCSF 2002 Vulnerability Finding events
   --out <dir>          also write report.md, report.json, results.sarif into <dir>
   --quiet              suppress progress on stderr
   --update-baseline    after the scan, write the baseline (same as baseline update)
@@ -108,6 +111,7 @@ async function cmdScan(args, log) {
 function emit(r, format) {
   if (format === 'json') console.log(JSON.stringify(stripConfig(r), null, 2));
   else if (format === 'sarif') console.log(JSON.stringify(toSarif(r.findings, { toolVersions: r.toolVersions, cgSecscanVersion: r.cgSecscanVersion }), null, 2));
+  else if (format === 'ocsf') { const out = toOcsf(r.findings, { toolVersions: r.toolVersions, cgSecscanVersion: r.cgSecscanVersion }); if (out) console.log(out); }
   else if (format === 'md') console.log(toMarkdown(r));
   else console.log(toText(r));
 }
@@ -119,7 +123,8 @@ function writeOutputs(r, dir, log) {
   fs.writeFileSync(path.join(dir, 'report.md'), toMarkdown(r) + '\n');
   writeJson(path.join(dir, 'report.json'), stripConfig(r));
   writeJson(path.join(dir, 'results.sarif'), toSarif(r.findings, { toolVersions: r.toolVersions, cgSecscanVersion: r.cgSecscanVersion }));
-  log(`[cg-secscan] wrote report.md, report.json, results.sarif to ${dir}`);
+  fs.writeFileSync(path.join(dir, 'findings.ocsf.json'), toOcsf(r.findings, { toolVersions: r.toolVersions, cgSecscanVersion: r.cgSecscanVersion }) + '\n');
+  log(`[cg-secscan] wrote report.md, report.json, results.sarif, findings.ocsf.json to ${dir}`);
 }
 
 async function cmdInit(args, log) {
@@ -189,11 +194,13 @@ function cmdDeps(args) {
   const detect = detectRepo(root);
   const since = args.flags.since || loadBaseline(root).commit || null;
   const cfg = loadConfig(root);
-  if (!detect.lockfiles.npm.length) { console.log('no package-lock.json found'); return 0; }
-  for (const lock of detect.lockfiles.npm) {
-    const d = npmLockDiff(root, lock, since, { allowedHosts: cfg.supplyChain?.allowedRegistryHosts });
+  const locks = diffableLockfiles(root, detect);
+  if (!locks.length) { console.log('no package-lock.json or yarn.lock found'); return 0; }
+  for (const { abs: lock } of locks) {
+    const d = lockDiff(root, lock, since, { allowedHosts: cfg.supplyChain?.allowedRegistryHosts });
     console.log(`${d.lockfile}: ${d.total} packages, since ${since ? since.slice(0, 8) : '(none: everything counts as added)'}: +${d.added.length} ~${d.changed.length} -${d.removed.length}`);
     for (const fl of d.flags) console.log(`  ⚠ ${fl.kind.padEnd(14)} ${fl.package}@${fl.version}  ${fl.detail}`);
+    for (const lim of d.limitations || []) console.log(`  ℹ ${lim}`);
     for (const p of d.added.slice(0, 50)) console.log(`  + ${p.name}@${p.version}${p.dev ? ' (dev)' : ''}${p.hasInstallScript ? '  [install script]' : ''}`);
     for (const p of d.changed.slice(0, 50)) console.log(`  ~ ${p.name} ${p.from} → ${p.version}`);
     for (const p of d.removed.slice(0, 20)) console.log(`  - ${p.name}@${p.version}`);
