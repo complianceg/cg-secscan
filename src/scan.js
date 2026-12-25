@@ -96,6 +96,13 @@ export async function runScan(root, {
   const blocking = newFindings.filter((f) => meetsThreshold(f.severity, threshold)
     || (mode === 'hook' && config.hookFailOnSecrets && f.category === 'secrets'));
 
+  // count is what the adapter returned, before applyExcludes/dedupe/--changed ran over the
+  // whole set below. Reporting it alone makes the console say "4 finding(s)" above a table
+  // totalling 2, which reads like findings went missing. Record what survived, per tool.
+  const keptByTool = new Map();
+  for (const f of findings) keptByTool.set(f.tool, (keptByTool.get(f.tool) || 0) + 1);
+  for (const t of toolRuns) if (t.ran) t.kept = keptByTool.get(t.tool) || 0;
+
   const crashed = toolRuns.filter((t) => t.ran && t.error && t.count === 0).map((t) => t.tool);
   const toolVersions = Object.fromEntries(toolRuns.filter((t) => t.ran).map((t) => [t.tool, t.version]));
   return {

@@ -79,7 +79,12 @@ function sevRank(s) { return { critical: 4, high: 3, medium: 2, low: 1, info: 0 
 export function toText(r) {
   const lines = [];
   lines.push(`cg-secscan ${r.mode}: ${r.ok ? 'PASS' : 'FAIL'} · ${r.counts.new || 0} new, ${r.counts.baseline || 0} baseline, ${r.counts.suppressed || 0} suppressed · ${(r.ms / 1000).toFixed(1)}s`);
-  for (const t of r.toolRuns) lines.push(`  ${t.ran ? '✓' : '·'} ${t.tool.padEnd(12)} ${t.ran ? `${t.count} finding(s) in ${t.ms}ms${t.error ? ` ⚠ ${t.error}` : ''}` : t.reason}`);
+  for (const t of r.toolRuns) {
+    const dropped = t.ran && typeof t.kept === 'number' ? t.count - t.kept : 0;
+    const n = t.ran && typeof t.kept === 'number' ? t.kept : t.count;
+    const detail = `${n} finding(s)${dropped > 0 ? ` (${dropped} excluded)` : ''} in ${t.ms}ms${t.error ? ` ⚠ ${t.error}` : ''}`;
+    lines.push(`  ${t.ran ? '✓' : '·'} ${t.tool.padEnd(12)} ${t.ran ? detail : t.reason}`);
+  }
   if (r.newFindings.length) {
     lines.push('');
     for (const f of r.newFindings.slice(0, 40)) lines.push(`  ${f.severity.toUpperCase().padEnd(8)} ${f.ruleId}  ${loc(f)}\n           ${oneLine(f.message).slice(0, 160)}`);
