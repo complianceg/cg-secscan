@@ -44,3 +44,4 @@ test('--version and --help are not affected by a directory of that name', () => 
   mkdirSync(path.join(dir, 'version'));
   assert.match(run(['version'], dir), /^\d+\.\d+\.\d+/);
 });
+

@@ -120,7 +120,13 @@ export async function runScan(root, {
     deps,
     crashed,
     config,
-    ok: blocking.length === 0 && !(mode === 'ci' && config.failOnToolError !== false && crashed.length > 0),
+    // threshold 'none' means report only, and that has to include tool crashes. A repo
+    // being onboarded has no .cg-secscan.json yet, so failOnToolError defaults true -- and
+    // Sighthound 1.0 panics on Linux in repos with a nested .gitignore, which failed the
+    // very first run on a caller that had asked for nothing to fail. The crash is still
+    // reported loudly in the verdict line; it just does not fail a run nobody asked to fail.
+    ok: blocking.length === 0
+      && !(mode === 'ci' && threshold !== 'none' && config.failOnToolError !== false && crashed.length > 0),
   };
 }
 

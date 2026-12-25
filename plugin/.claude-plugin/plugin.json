@@ -1,6 +1,6 @@
 {
   "name": "cg-secscan",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "SAST + secrets + supply-chain scan with a fingerprinted baseline, triaged by Claude against your repo's security invariants.",
   "author": { "name": "complianceg" },
   "repository": "https://github.com/complianceg/cg-secscan",

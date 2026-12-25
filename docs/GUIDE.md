@@ -80,10 +80,10 @@ pipeline that uses it. To cut a new version: bump `version` in `package.json`, u
 
 ```bash
 npm test                               # 39 tests, no network needed
-git tag v0.2.6 && git push --tags      # the NEXT tag, not the current one
+git tag v0.2.7 && git push --tags      # the NEXT tag, not the current one
 ```
 
-Consumers do not move until someone bumps their `@v0.2.5` by hand — which is the point.
+Consumers do not move until someone bumps their `@v0.2.6` by hand — which is the point.
 
 **Visibility is public, so access needs nothing.** The workflow falls back to each
 caller's own built-in `GITHUB_TOKEN`, and any repository in any organisation can call it.

@@ -1,6 +1,6 @@
 {
   "name": "cg-secscan",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "Repo-agnostic security scan: SAST, secrets and supply-chain findings merged into SARIF with fingerprinted baselines, a Claude Code plugin, and a reusable GitHub Actions workflow.",
   "license": "MIT",
   "type": "module",
